@@ -143,3 +143,40 @@ func TestBaselineStore_NonSnapshotFilesIgnored(t *testing.T) {
 	}
 }
 
+func TestBaselineStore_TransitionHookOnStable(t *testing.T) {
+	dir := t.TempDir()
+	logger := zap.NewNop()
+	tracker := NewBehaviorTracker(logger)
+
+	tracker.Track(&collector.SecurityEvent{
+		Timestamp:    time.Now().Add(-2 * time.Hour),
+		EventType:    collector.EventTypeExecve,
+		ParentBinary: "/usr/sbin/nginx",
+		Binary:       "/usr/sbin/nginx",
+		Namespace:    "frontend",
+		WorkloadName: "web",
+	})
+	tracker.mu.Lock()
+	tracker.lastNewPattern = time.Now().UTC().Add(-2 * time.Hour)
+	tracker.sessionStarted = time.Now().UTC().Add(-2 * time.Hour)
+	tracker.mu.Unlock()
+
+	store := NewBaselineStore(tracker, dir, time.Minute, 10*time.Millisecond, logger)
+	var called int
+	var gotFrom, gotTo StabilityStatus
+	store.SetTransitionHook(func(from, to StabilityStatus) {
+		called++
+		gotFrom = from
+		gotTo = to
+	})
+
+	store.StepSnapshot()
+
+	if called != 1 {
+		t.Fatalf("expected transition hook called once, got %d", called)
+	}
+	if gotFrom != StatusLearning || gotTo != StatusStable {
+		t.Fatalf("expected transition LEARNING -> STABLE, got %s -> %s", gotFrom, gotTo)
+	}
+}
+

@@ -1,0 +1,51 @@
+name: ZTRE CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  go-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run unit and integration tests
+        run: go test -race ./...
+      - name: Verify binary build with version ldflags
+        run: |
+          VERSION="v$(tr -d '[:space:]' < VERSION)"
+          COMMIT="$(git rev-parse --short HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          go build -ldflags="-w -s -X github.com/executeid/ztre/pkg/version.Version=${VERSION} -X github.com/executeid/ztre/pkg/version.Commit=${COMMIT} -X github.com/executeid/ztre/pkg/version.BuildDate=${BUILD_DATE}" -o /tmp/ztre-agent ./cmd/ztre-agent
+          /tmp/ztre-agent -version
+
+  helm-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint ZTRE Helm chart
+        run: helm lint charts/ztre
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [go-test]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image
+        run: |
+          VERSION="v$(tr -d '[:space:]' < VERSION)"
+          COMMIT="$(git rev-parse --short HEAD)"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          docker build \
+            --build-arg VERSION="${VERSION}" \
+            --build-arg COMMIT="${COMMIT}" \
+            --build-arg BUILD_DATE="${BUILD_DATE}" \
+            -t "ghcr.io/executeid/ztre-agent:${VERSION}" \
+            -f deploy/Dockerfile .

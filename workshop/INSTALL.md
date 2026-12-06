@@ -105,12 +105,12 @@ docker build -t ztre-vulnerable-web:v1 \
     deploy/workloads/vulnerable-web/
 
 # Build ZTRE Agent
-docker build -t ztre-agent:v0.4.4 \
+docker build -t ztre-agent:v0.5.0 \
     -f deploy/Dockerfile .
 
 # Load images into minikube
 docker save ztre-vulnerable-web:v1 | minikube -p ztre-workshop image load --daemon=false -
-docker save ztre-agent:v0.4.4 | minikube -p ztre-workshop image load --daemon=false -
+docker save ztre-agent:v0.5.0 | minikube -p ztre-workshop image load --daemon=false -
 ```
 
 ---
@@ -155,7 +155,7 @@ kubectl --context=ztre-workshop logs -n ztre-system \
 
 Expected agent log output:
 ```
-msg":"starting ZTRE Agent","version":"v0.4.0","mode":"enforcement"
+msg":"starting ZTRE Agent","version":"v0.5.0","mode":"enforcement"
 msg":"Tetragon gRPC event stream established successfully"
 msg":"Stage 3 & 4 modules initialized","containment_active":true
 ```

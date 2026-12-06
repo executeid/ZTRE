@@ -3,6 +3,7 @@ package risk
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -352,5 +353,60 @@ func BenchmarkEngine_Calculate(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		engine.Calculate(ev, validator.ClassAnomalous)
+	}
+}
+
+func TestEngine_Reload(t *testing.T) {
+	policyPath := writePolicy(t)
+	engine, err := NewEngine(policyPath, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ev := makeEvent("bash", "", "custom-ns", collector.EventTypeExecve)
+	before := engine.Calculate(ev, validator.ClassAnomalous)
+	// default_score = 50 -> 0.5*70 + 0.3*100 + 0.2*50 = 75
+	if before.AssetScore != 50 {
+		t.Fatalf("expected initial asset score 50, got %.1f", before.AssetScore)
+	}
+
+	updatedPolicy := strings.Replace(testPolicy, "namespaces: [database, secrets, auth]", "namespaces: [database, secrets, auth, custom-ns]", 1)
+	if err := os.WriteFile(policyPath, []byte(updatedPolicy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Reload(policyPath); err != nil {
+		t.Fatalf("Reload failed: %v", err)
+	}
+
+	after := engine.Calculate(ev, validator.ClassAnomalous)
+	if after.AssetScore != 100 {
+		t.Fatalf("expected reloaded asset score 100 for custom-ns, got %.1f", after.AssetScore)
+	}
+}
+
+func TestEngine_Reload_InvalidKeepsActivePolicy(t *testing.T) {
+	policyPath := writePolicy(t)
+	engine, err := NewEngine(policyPath, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	badPolicy := `
+weights:
+  severity: 0.90
+  context: 0.90
+  asset_criticality: 0.90
+`
+	if err := os.WriteFile(policyPath, []byte(badPolicy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Reload(policyPath); err == nil {
+		t.Fatal("expected Reload error for invalid weights")
+	}
+
+	ev := makeEvent("bash", "", "database", collector.EventTypeExecve)
+	score := engine.Calculate(ev, validator.ClassAnomalous)
+	if score.TotalScore != 85 {
+		t.Fatalf("expected active policy to remain intact (85), got %.1f", score.TotalScore)
 	}
 }

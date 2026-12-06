@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/executeid/ztre/pkg/collector"
 	"github.com/executeid/ztre/pkg/validator"
@@ -58,8 +59,9 @@ type AssetTier struct {
 	Score      float64  `yaml:"score"`
 }
 
-// Engine calculates multidimensional risk scores.
+// Engine calculates multidimensional risk scores safely under concurrent hot-reload.
 type Engine struct {
+	mu           sync.RWMutex
 	policy       PolicyConfig
 	nsScoreCache map[string]float64 // namespace → asset score
 	logger       *zap.Logger
@@ -67,19 +69,14 @@ type Engine struct {
 
 // NewEngine creates a risk engine from a policy YAML file.
 func NewEngine(policyPath string, logger *zap.Logger) (*Engine, error) {
-	data, err := os.ReadFile(policyPath)
+	policy, err := loadPolicyFile(policyPath)
 	if err != nil {
-		return nil, fmt.Errorf("read risk policy: %w", err)
-	}
-	var policy PolicyConfig
-	if err := yaml.Unmarshal(data, &policy); err != nil {
-		return nil, fmt.Errorf("parse risk policy: %w", err)
-	}
-	if err := validateWeights(policy); err != nil {
 		return nil, err
 	}
 	e := &Engine{policy: policy, logger: logger}
-	e.buildNamespaceCache()
+	e.mu.Lock()
+	e.buildNamespaceCacheLocked()
+	e.mu.Unlock()
 	return e, nil
 }
 
@@ -89,8 +86,49 @@ func NewEngineFromPolicy(policy PolicyConfig, logger *zap.Logger) (*Engine, erro
 		return nil, err
 	}
 	e := &Engine{policy: policy, logger: logger}
-	e.buildNamespaceCache()
+	e.mu.Lock()
+	e.buildNamespaceCacheLocked()
+	e.mu.Unlock()
 	return e, nil
+}
+
+// Reload parses policyPath and atomically swaps the active risk scoring policy.
+func (e *Engine) Reload(policyPath string) error {
+	policy, err := loadPolicyFile(policyPath)
+	if err != nil {
+		return err
+	}
+	return e.ReloadFromPolicy(policy)
+}
+
+// ReloadFromPolicy validates and atomically swaps an in-memory risk scoring policy.
+func (e *Engine) ReloadFromPolicy(policy PolicyConfig) error {
+	if err := validateWeights(policy); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.policy = policy
+	e.buildNamespaceCacheLocked()
+	e.mu.Unlock()
+	if e.logger != nil {
+		e.logger.Info("risk scoring policy reloaded")
+	}
+	return nil
+}
+
+func loadPolicyFile(policyPath string) (PolicyConfig, error) {
+	data, err := os.ReadFile(policyPath)
+	if err != nil {
+		return PolicyConfig{}, fmt.Errorf("read risk policy: %w", err)
+	}
+	var policy PolicyConfig
+	if err := yaml.Unmarshal(data, &policy); err != nil {
+		return PolicyConfig{}, fmt.Errorf("parse risk policy: %w", err)
+	}
+	if err := validateWeights(policy); err != nil {
+		return PolicyConfig{}, err
+	}
+	return policy, nil
 }
 
 func validateWeights(p PolicyConfig) error {
@@ -101,7 +139,7 @@ func validateWeights(p PolicyConfig) error {
 	return nil
 }
 
-func (e *Engine) buildNamespaceCache() {
+func (e *Engine) buildNamespaceCacheLocked() {
 	e.nsScoreCache = make(map[string]float64)
 	for _, ns := range e.policy.AssetCriticality.Critical.Namespaces {
 		e.nsScoreCache[ns] = e.policy.AssetCriticality.Critical.Score
@@ -120,9 +158,12 @@ func (e *Engine) buildNamespaceCache() {
 // Calculate computes the risk score for an event given its classification.
 // Formula: Risk = ws*S + wc*C + wa*A
 func (e *Engine) Calculate(event *collector.SecurityEvent, class validator.Classification) RiskScore {
-	s := e.severityScore(event)
-	c := e.contextScore(class)
-	a := e.assetScore(event.Namespace)
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	s := e.severityScoreLocked(event)
+	c := e.contextScoreLocked(class)
+	a := e.assetScoreLocked(event.Namespace)
 
 	ws := e.policy.Weights.Severity
 	wc := e.policy.Weights.Context
@@ -138,8 +179,8 @@ func (e *Engine) Calculate(event *collector.SecurityEvent, class validator.Class
 	}
 }
 
-// severityScore maps event binary/arguments to a severity value.
-func (e *Engine) severityScore(event *collector.SecurityEvent) float64 {
+// severityScoreLocked maps event binary/arguments to a severity value.
+func (e *Engine) severityScoreLocked(event *collector.SecurityEvent) float64 {
 	bin := strings.ToLower(event.Binary)
 	args := strings.ToLower(event.Arguments)
 
@@ -199,14 +240,14 @@ func isSuspiciousShell(bin string) bool {
 	return false
 }
 
-func (e *Engine) contextScore(class validator.Classification) float64 {
+func (e *Engine) contextScoreLocked(class validator.Classification) float64 {
 	if v, ok := e.policy.ContextScores[string(class)]; ok {
 		return v
 	}
 	return 0
 }
 
-func (e *Engine) assetScore(namespace string) float64 {
+func (e *Engine) assetScoreLocked(namespace string) float64 {
 	if v, ok := e.nsScoreCache[namespace]; ok {
 		return v
 	}

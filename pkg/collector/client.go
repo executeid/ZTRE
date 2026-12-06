@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/tetragon/api/v1/tetragon"
+	"github.com/executeid/ztre/pkg/observability"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -26,6 +28,12 @@ type Client struct {
 	parser *Parser
 	buffer *EventBuffer
 	logger *zap.Logger
+	ready  atomic.Bool
+}
+
+// IsReady reports whether the Tetragon gRPC event stream is currently connected.
+func (c *Client) IsReady() bool {
+	return c.ready.Load()
 }
 
 // NewClient initializes a new TetragonClient.
@@ -113,6 +121,13 @@ func (c *Client) streamEvents(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to open Tetragon GetEvents stream: %w", err)
 	}
+
+	c.ready.Store(true)
+	observability.TetragonStreamReadyGauge.Set(1)
+	defer func() {
+		c.ready.Store(false)
+		observability.TetragonStreamReadyGauge.Set(0)
+	}()
 
 	c.logger.Info("Tetragon gRPC event stream established successfully")
 

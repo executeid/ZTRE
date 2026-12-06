@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,6 +101,10 @@ func TestMetrics_RequiredAndOperationalMetricNames(t *testing.T) {
 		{DiscoveryStabilityGauge, "ztre_discovery_stability_status"},
 		{AgentModeGauge, "ztre_agent_mode"},
 		{ShadowDecisionsTotal, "ztre_shadow_decisions_total"},
+		{UnquarantineActionsTotal, "ztre_unquarantine_actions_total"},
+		{QuarantinedPodsGauge, "ztre_quarantined_pods"},
+		{BuildInfo, "ztre_build_info"},
+		{TetragonStreamReadyGauge, "ztre_tetragon_stream_ready"},
 	}
 
 	for _, tc := range expectedMetrics {
@@ -152,5 +157,46 @@ func TestStartMetricsServer_GracefulShutdown(t *testing.T) {
 
 	if !stopped {
 		t.Fatal("server did not stop cleanly after context cancellation")
+	}
+}
+
+func TestStartMetricsServerWithReadiness_Readyz(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var ready atomic.Bool
+	srv := StartMetricsServerWithReadiness(ctx, "127.0.0.1:0", ready.Load, zap.NewNop())
+	defer func() { _ = srv.Close() }()
+
+	// Before stream is connected: /healthz=200, /readyz=503
+	resp, err := http.Get("http://" + srv.Addr + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when not ready, got %d", resp.StatusCode)
+	}
+
+	// Stream connects: /readyz=200
+	ready.Store(true)
+	resp, err = http.Get("http://" + srv.Addr + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 when ready, got %d", resp.StatusCode)
+	}
+
+	// Stream disconnects: /readyz=503 again
+	ready.Store(false)
+	resp, err = http.Get("http://" + srv.Addr + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after disconnect, got %d", resp.StatusCode)
 	}
 }

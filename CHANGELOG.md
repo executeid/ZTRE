@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Added
+- Single-source-of-truth versioning (`VERSION` file, `pkg/version`, `-version` CLI flag, `Dockerfile` `-ldflags` injection, `Makefile`, and `ztre_build_info` Prometheus metric).
+- Containment lifecycle management in `pkg/containment`: Kubernetes Pod Informer watch (`StartWatch`) for startup hydration and stale cache eviction on Pod delete or external label removal, Pod-UID-aware deduplication, `Unquarantine` release workflow, per-call API timeout, forensic incident annotations (`ztre/quarantined-at`, `ztre/risk-score`, `ztre/classification`, `ztre/trigger-*`, `ztre/reason`, `ztre/released-*`), and `ztre_quarantined_pods` / `ztre_unquarantine_actions_total` metrics.
+- Stream-aware `/readyz` readiness endpoint (`pkg/collector` + `pkg/observability`, `ztre_tetragon_stream_ready` metric) separated from `/healthz` liveness probe.
+- Full configuration & policy hot-reloading (`SIGHUP` + SHA-256 content-polling `config.WatchFiles` for ConfigMap symlink swaps), covering `risk_scoring_policy.yaml` (`risk.Engine.Reload`), `exclude_namespaces`, thresholds, and whitelists.
+- Automatic baseline report & `auto_whitelist.yaml` publication when `BaselineStore` transitions to `STABLE` (plus live whitelist refresh and shutdown persistence in `shadow` mode).
+- GitHub Actions CI workflow (`.github/workflows/ci.yml`) for `go test -race`, `helm lint`, and Docker build verification.
+
+### Changed
+- Expanded agent RBAC (`deploy/rbac.yaml` and Helm `ClusterRole`) to `get`, `list`, `watch`, `patch` on `pods` for informer synchronization.
+- Unified agent binary, `deploy/ztre-agent-daemonset.yaml`, Helm chart (`charts/ztre`), `README.md`, and `workshop/` manifests/scripts to `v0.5.0`, synced `excludeNamespaces` into Helm `values.yaml` / `configmap.yaml`, and pointed DaemonSet `readinessProbe` to `/readyz`.
+- Updated cluster test helpers (`lib/common.sh`, `tests/lib/common.sh`, `tests/cluster/stage5_simulation.sh`) to rely on `v0.5.0` Pod Informer cache eviction by default instead of restarting `ztre-agent`.
+
 ## [1.0.0] - 2024-09-27
 
 ### Added

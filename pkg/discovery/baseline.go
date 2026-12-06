@@ -39,6 +39,14 @@ type BaselineStore struct {
 	MaxSnapshots       int
 	logger             *zap.Logger
 	lastStatus         StabilityStatus
+	onTransition       func(from, to StabilityStatus)
+}
+
+// SetTransitionHook registers a callback invoked whenever baseline stability changes.
+func (bs *BaselineStore) SetTransitionHook(fn func(from, to StabilityStatus)) {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	bs.onTransition = fn
 }
 
 // NewBaselineStore creates a store that persists tracker snapshots.
@@ -224,7 +232,7 @@ func (bs *BaselineStore) loadNewestValidSnapshotLocked() (*BaselineSnapshot, err
 }
 
 // Run starts the periodic snapshot loop. It blocks until ctx is canceled.
-// It also logs stability transitions.
+// It also logs stability transitions and triggers any registered transition hook.
 func (bs *BaselineStore) Run(ctx context.Context) {
 	ticker := time.NewTicker(bs.snapshotInterval)
 	defer ticker.Stop()
@@ -234,24 +242,42 @@ func (bs *BaselineStore) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// Check for stability transition.
-			newStatus := bs.GetStabilityStatus()
-			bs.mu.Lock()
-			if newStatus != bs.lastStatus {
-				bs.logger.Info("baseline stability transition",
-					zap.String("from", bs.lastStatus.String()),
-					zap.String("to", newStatus.String()),
-					zap.Int("unique_patterns", bs.tracker.UniquePatternCount()),
-					zap.Uint64("total_events", bs.tracker.TotalEvents()),
-				)
-				bs.lastStatus = newStatus
-			}
-			bs.mu.Unlock()
-
-			if err := bs.SaveSnapshot(); err != nil {
-				bs.logger.Error("failed to save periodic snapshot", zap.Error(err))
-			}
+			bs.StepSnapshot()
 		}
+	}
+}
+
+// StepSnapshot evaluates stability transitions, persists a snapshot, and fires
+// any registered transition hook outside the store lock.
+func (bs *BaselineStore) StepSnapshot() {
+	newStatus := bs.GetStabilityStatus()
+	var (
+		transitioned bool
+		prevStatus   StabilityStatus
+		hook         func(from, to StabilityStatus)
+	)
+
+	bs.mu.Lock()
+	if newStatus != bs.lastStatus {
+		prevStatus = bs.lastStatus
+		transitioned = true
+		hook = bs.onTransition
+		bs.logger.Info("baseline stability transition",
+			zap.String("from", prevStatus.String()),
+			zap.String("to", newStatus.String()),
+			zap.Int("unique_patterns", bs.tracker.UniquePatternCount()),
+			zap.Uint64("total_events", bs.tracker.TotalEvents()),
+		)
+		bs.lastStatus = newStatus
+	}
+	bs.mu.Unlock()
+
+	if err := bs.SaveSnapshot(); err != nil {
+		bs.logger.Error("failed to save periodic snapshot", zap.Error(err))
+	}
+
+	if transitioned && hook != nil {
+		hook(prevStatus, newStatus)
 	}
 }
 

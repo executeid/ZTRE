@@ -96,7 +96,7 @@ kubectl apply -f "$PROJECT_ROOT/deploy/configmap.yaml"
 
 # ── Step 6: Build and load images ─────────────────────────────────────
 log "Building ZTRE Agent image..."
-docker build -t ztre-agent:v0.4.4 -f "$PROJECT_ROOT/deploy/Dockerfile" "$PROJECT_ROOT"
+docker build -t ztre-agent:v0.5.0 -f "$PROJECT_ROOT/deploy/Dockerfile" "$PROJECT_ROOT"
 
 log "Building vulnerable-web image..."
 docker build -t ztre-vulnerable-web:v1 \
@@ -104,7 +104,7 @@ docker build -t ztre-vulnerable-web:v1 \
     "$PROJECT_ROOT/deploy/workloads/vulnerable-web/"
 
 log "Loading images into minikube..."
-docker save ztre-agent:v0.4.4 | minikube -p "$CLUSTER_NAME" image load --daemon=false -
+docker save ztre-agent:v0.5.0 | minikube -p "$CLUSTER_NAME" image load --daemon=false -
 docker save ztre-vulnerable-web:v1 | minikube -p "$CLUSTER_NAME" image load --daemon=false -
 
 # ── Step 7: Deploy workloads ─────────────────────────────────────────

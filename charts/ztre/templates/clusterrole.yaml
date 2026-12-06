@@ -7,4 +7,4 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["patch"]
+    verbs: ["get", "list", "watch", "patch"]

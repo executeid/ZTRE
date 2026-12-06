@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -281,4 +282,244 @@ func TestQuarantine_ConcurrentDeduplication(t *testing.T) {
 	if atomic.LoadInt32(&patchCount) != 1 {
 		t.Fatalf("expected exactly 1 API patch call under concurrent quarantine, got %d", atomic.LoadInt32(&patchCount))
 	}
+}
+
+func TestQuarantineWithContext_ForensicAnnotations(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "forensic-pod",
+			Namespace: "ztre-test",
+			UID:       k8stypes.UID("uid-forensic-1"),
+			Labels:    map[string]string{"app": "api"},
+		},
+	}
+	fakeClient := fake.NewSimpleClientset(pod)
+	executor := NewExecutor(fakeClient, zap.NewNop())
+
+	err := executor.QuarantineWithContext(context.Background(), QuarantineRequest{
+		Namespace:      "ztre-test",
+		PodName:        "forensic-pod",
+		RiskScore:      92.5,
+		Classification: "ANOMALOUS",
+		TriggerBinary:  "/bin/nc",
+		ParentBinary:   "/usr/sbin/nginx",
+		TriggerPID:     4242,
+		Reason:         "reverse shell detected",
+	})
+	if err != nil {
+		t.Fatalf("QuarantineWithContext failed: %v", err)
+	}
+
+	updated, err := fakeClient.CoreV1().Pods("ztre-test").Get(context.Background(), "forensic-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pod failed: %v", err)
+	}
+	if updated.Labels[QuarantineLabelKey] != QuarantineLabelValue {
+		t.Fatalf("expected quarantine label, got %v", updated.Labels)
+	}
+	if updated.Annotations[AnnotationQuarantinedAt] == "" {
+		t.Error("expected ztre/quarantined-at annotation")
+	}
+	if updated.Annotations[AnnotationRiskScore] != "92.5" {
+		t.Errorf("expected risk score 92.5, got %q", updated.Annotations[AnnotationRiskScore])
+	}
+	if updated.Annotations[AnnotationClassification] != "ANOMALOUS" {
+		t.Errorf("expected classification ANOMALOUS, got %q", updated.Annotations[AnnotationClassification])
+	}
+	if updated.Annotations[AnnotationTriggerBinary] != "/bin/nc" {
+		t.Errorf("expected trigger binary /bin/nc, got %q", updated.Annotations[AnnotationTriggerBinary])
+	}
+	if updated.Annotations[AnnotationTriggerParent] != "/usr/sbin/nginx" {
+		t.Errorf("expected trigger parent /usr/sbin/nginx, got %q", updated.Annotations[AnnotationTriggerParent])
+	}
+	if updated.Annotations[AnnotationTriggerPID] != "4242" {
+		t.Errorf("expected trigger pid 4242, got %q", updated.Annotations[AnnotationTriggerPID])
+	}
+	if updated.Annotations[AnnotationReason] != "reverse shell detected" {
+		t.Errorf("expected reason annotation, got %q", updated.Annotations[AnnotationReason])
+	}
+	if executor.QuarantinedCount() != 1 {
+		t.Errorf("expected QuarantinedCount=1, got %d", executor.QuarantinedCount())
+	}
+}
+
+func TestUnquarantine_RemovesLabelAndEvictsCache(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "release-pod",
+			Namespace: "ztre-test",
+			UID:       k8stypes.UID("uid-release-1"),
+			Labels:    map[string]string{"app": "web"},
+		},
+	}
+	fakeClient := fake.NewSimpleClientset(pod)
+	var patchCalls int32
+	fakeClient.PrependReactor("patch", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		atomic.AddInt32(&patchCalls, 1)
+		return false, nil, nil
+	})
+
+	executor := NewExecutor(fakeClient, zap.NewNop())
+
+	if err := executor.Quarantine(context.Background(), "ztre-test", "release-pod", 85.0); err != nil {
+		t.Fatalf("quarantine failed: %v", err)
+	}
+	if !executor.IsQuarantined("ztre-test", "release-pod") {
+		t.Fatal("expected pod to be quarantined")
+	}
+
+	if err := executor.Unquarantine(context.Background(), "ztre-test", "release-pod", "analyst cleared"); err != nil {
+		t.Fatalf("unquarantine failed: %v", err)
+	}
+	if executor.IsQuarantined("ztre-test", "release-pod") {
+		t.Fatal("expected pod to be evicted from quarantine cache after Unquarantine")
+	}
+	if executor.QuarantinedCount() != 0 {
+		t.Fatalf("expected QuarantinedCount=0, got %d", executor.QuarantinedCount())
+	}
+
+	updated, err := fakeClient.CoreV1().Pods("ztre-test").Get(context.Background(), "release-pod", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get pod failed: %v", err)
+	}
+	if _, exists := updated.Labels[QuarantineLabelKey]; exists {
+		t.Fatalf("expected quarantine label to be removed, still present: %v", updated.Labels)
+	}
+	if updated.Labels["app"] != "web" {
+		t.Fatalf("expected unrelated label app=web preserved, got %v", updated.Labels)
+	}
+	if updated.Annotations[AnnotationReleasedAt] == "" {
+		t.Error("expected ztre/released-at annotation")
+	}
+	if updated.Annotations[AnnotationReleaseReason] != "analyst cleared" {
+		t.Errorf("expected release reason 'analyst cleared', got %q", updated.Annotations[AnnotationReleaseReason])
+	}
+
+	// Re-quarantining the same pod must issue a fresh patch now that cache was evicted.
+	if err := executor.Quarantine(context.Background(), "ztre-test", "release-pod", 95.0); err != nil {
+		t.Fatalf("re-quarantine failed: %v", err)
+	}
+	if atomic.LoadInt32(&patchCalls) != 3 {
+		t.Fatalf("expected 3 patch calls (quarantine, unquarantine, re-quarantine), got %d", atomic.LoadInt32(&patchCalls))
+	}
+}
+
+func TestQuarantineWithContext_PodUIDReplacement(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "stateful-0",
+			Namespace: "ztre-test",
+			UID:       k8stypes.UID("uid-old"),
+			Labels:    map[string]string{"app": "db"},
+		},
+	}
+	fakeClient := fake.NewSimpleClientset(pod)
+	var patchCalls int32
+	fakeClient.PrependReactor("patch", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		atomic.AddInt32(&patchCalls, 1)
+		return false, nil, nil
+	})
+
+	executor := NewExecutor(fakeClient, zap.NewNop())
+
+	if err := executor.QuarantineWithContext(context.Background(), QuarantineRequest{
+		Namespace: "ztre-test", PodName: "stateful-0", PodUID: "uid-old", RiskScore: 80.0,
+	}); err != nil {
+		t.Fatalf("first quarantine failed: %v", err)
+	}
+
+	// Same pod UID -> deduplicated
+	if err := executor.QuarantineWithContext(context.Background(), QuarantineRequest{
+		Namespace: "ztre-test", PodName: "stateful-0", PodUID: "uid-old", RiskScore: 85.0,
+	}); err != nil {
+		t.Fatalf("dedup quarantine failed: %v", err)
+	}
+	if atomic.LoadInt32(&patchCalls) != 1 {
+		t.Fatalf("expected 1 patch for same UID, got %d", atomic.LoadInt32(&patchCalls))
+	}
+
+	// Recreated pod with same name but new UID -> must patch again
+	if err := executor.QuarantineWithContext(context.Background(), QuarantineRequest{
+		Namespace: "ztre-test", PodName: "stateful-0", PodUID: "uid-new", RiskScore: 90.0,
+	}); err != nil {
+		t.Fatalf("new UID quarantine failed: %v", err)
+	}
+	if atomic.LoadInt32(&patchCalls) != 2 {
+		t.Fatalf("expected 2 patches after PodUID changed, got %d", atomic.LoadInt32(&patchCalls))
+	}
+}
+
+func TestStartWatch_HydrationAndEviction(t *testing.T) {
+	preQuarantined := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "pre-quarantined",
+			Namespace: "ztre-test",
+			UID:       k8stypes.UID("uid-pre"),
+			Labels:    map[string]string{QuarantineLabelKey: QuarantineLabelValue},
+		},
+	}
+	ephemeral := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "ephemeral-pod",
+			Namespace: "ztre-test",
+			UID:       k8stypes.UID("uid-eph-1"),
+			Labels:    map[string]string{"app": "worker"},
+		},
+	}
+
+	fakeClient := fake.NewSimpleClientset(preQuarantined, ephemeral)
+	executor := NewExecutor(fakeClient, zap.NewNop())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	watchDone := make(chan error, 1)
+	go func() {
+		watchDone <- executor.StartWatch(ctx)
+	}()
+
+	waitForCondition(t, 3*time.Second, "initial hydration of pre-quarantined pod", func() bool {
+		return executor.IsQuarantined("ztre-test", "pre-quarantined")
+	})
+
+	// External label removal via Update must evict pre-quarantined from cache
+	updatedPre := preQuarantined.DeepCopy()
+	delete(updatedPre.Labels, QuarantineLabelKey)
+	if _, err := fakeClient.CoreV1().Pods("ztre-test").Update(ctx, updatedPre, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update pod failed: %v", err)
+	}
+	waitForCondition(t, 3*time.Second, "cache eviction after external label removal", func() bool {
+		return !executor.IsQuarantined("ztre-test", "pre-quarantined")
+	})
+
+	// Quarantine ephemeral pod, then delete it -> cache must evict
+	if err := executor.Quarantine(ctx, "ztre-test", "ephemeral-pod", 88.0); err != nil {
+		t.Fatalf("quarantine ephemeral pod failed: %v", err)
+	}
+	if !executor.IsQuarantined("ztre-test", "ephemeral-pod") {
+		t.Fatal("expected ephemeral-pod to be cached")
+	}
+	if err := fakeClient.CoreV1().Pods("ztre-test").Delete(ctx, "ephemeral-pod", metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete pod failed: %v", err)
+	}
+	waitForCondition(t, 3*time.Second, "cache eviction after pod deletion", func() bool {
+		return !executor.IsQuarantined("ztre-test", "ephemeral-pod")
+	})
+
+	cancel()
+	if err := <-watchDone; err != nil {
+		t.Fatalf("StartWatch returned unexpected error: %v", err)
+	}
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
 }

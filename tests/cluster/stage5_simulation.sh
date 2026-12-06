@@ -35,9 +35,16 @@ kubectl apply -f deploy/workloads/postgres-backend.yaml
 kubectl apply -f deploy/workloads/nginx-frontend.yaml
 kubectl apply -f deploy/workloads/vulnerable-app.yaml
 
-# Restart ztre-agent daemonset to clear in-memory sync.Map dedup cache
-log_info "Clearing ZTRE agent in-memory deduplication cache..."
-kubectl rollout restart daemonset -n ztre-system ztre-agent >/dev/null 2>&1 || true
+# Wait briefly for v0.5.0 Pod Informer to evict unlabelled pods from dedup cache
+# (set RESET_AGENT_RESTART=true only if an explicit DaemonSet restart is desired)
+if [ "${RESET_AGENT_RESTART:-false}" = "true" ]; then
+    log_info "Restarting ZTRE agent daemonset..."
+    kubectl rollout restart daemonset -n ztre-system ztre-agent >/dev/null 2>&1 || true
+    kubectl rollout status daemonset -n ztre-system ztre-agent --timeout=60s
+else
+    log_info "Waiting for ZTRE v0.5.0 Pod Informer cache synchronization..."
+    sleep 2
+fi
 
 log_info "Waiting for workloads and agent to become Ready..."
 kubectl rollout status daemonset -n ztre-system ztre-agent --timeout=60s

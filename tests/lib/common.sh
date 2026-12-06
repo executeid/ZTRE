@@ -236,9 +236,14 @@ reset_agent_and_wait() {
     sleep 1; lw=$((lw - 1))
   done
 
-  say "[reset] restarting ztre-agent daemonset (clears sync.Map dedup cache)"
-  kubectl rollout restart daemonset -n "$AGENT_NS" ztre-agent >/dev/null 2>&1
-  kubectl rollout status daemonset -n "$AGENT_NS" ztre-agent --timeout=40s >/dev/null 2>&1 || true
+  if [ "${RESET_AGENT_RESTART:-false}" = "true" ]; then
+    say "[reset] restarting ztre-agent daemonset (RESET_AGENT_RESTART=true)"
+    kubectl rollout restart daemonset -n "$AGENT_NS" ztre-agent >/dev/null 2>&1
+    kubectl rollout status daemonset -n "$AGENT_NS" ztre-agent --timeout=40s >/dev/null 2>&1 || true
+  else
+    say "[reset] relying on v0.5.0 Pod Informer cache eviction (no agent restart)"
+    sleep 2
+  fi
 
   local timeout=20
   while [ "$timeout" -gt 0 ]; do

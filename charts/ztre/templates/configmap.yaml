@@ -7,6 +7,13 @@ metadata:
     {{- include "ztre.labels" . | nindent 4 }}
 data:
   agent_config.yaml: |
+    {{- if .Values.excludeNamespaces }}
+    exclude_namespaces:
+      {{- range .Values.excludeNamespaces }}
+      - {{ . | quote }}
+      {{- end }}
+    {{- end }}
+
     server:
       metrics_port: {{ .Values.metrics.port }}
       health_port: {{ default 8080 .Values.metrics.healthPort }}

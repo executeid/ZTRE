@@ -1,8 +1,10 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -233,4 +235,61 @@ func TestIsNamespaceExcludedEmptyList(t *testing.T) {
 	if cfg.IsNamespaceExcluded("production") {
 		t.Error("expected production to NOT be excluded with empty list")
 	}
+}
+
+func TestWatchFiles_DetectsChangeAndSymlinkSwap(t *testing.T) {
+	dir := t.TempDir()
+	target1 := filepath.Join(dir, "v1.yaml")
+	target2 := filepath.Join(dir, "v2.yaml")
+	linkPath := filepath.Join(dir, "agent_config.yaml")
+
+	if err := os.WriteFile(target1, []byte("agent:\n  mode: shadow\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target2, []byte("agent:\n  mode: enforcement\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target1, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var changes atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchFiles(ctx, []string{linkPath}, 20*time.Millisecond, func(changed []string) {
+			changes.Add(1)
+		})
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	if changes.Load() != 0 {
+		t.Fatalf("expected 0 changes before modification, got %d", changes.Load())
+	}
+
+	// Simulate Kubernetes ConfigMap atomic symlink swap.
+	tmpLink := filepath.Join(dir, "tmp_link")
+	if err := os.Symlink(target2, tmpLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpLink, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if changes.Load() >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if changes.Load() < 1 {
+		t.Fatal("expected WatchFiles to detect ConfigMap-style symlink swap")
+	}
+
+	cancel()
+	<-done
 }

@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/executeid/ztre/pkg/observability"
 	"github.com/executeid/ztre/pkg/risk"
 	"github.com/executeid/ztre/pkg/validator"
+	"github.com/executeid/ztre/pkg/version"
 	"go.uber.org/zap"
 )
 
@@ -36,6 +38,7 @@ func main() {
 		riskPolicyPath string
 		manualWlPath   string
 		webhookURL     string
+		showVersion    bool
 	)
 
 	flag.StringVar(&socketPath, "tetragon-socket", "/var/run/tetragon/tetragon.sock", "Path to Tetragon gRPC unix domain socket")
@@ -50,7 +53,13 @@ func main() {
 	flag.StringVar(&mode, "mode", "", "Agent mode override: discovery|shadow|enforcement")
 	flag.BoolVar(&genReport, "generate-report", false, "Generate baseline report and whitelist, then exit")
 	flag.BoolVar(&debug, "debug", false, "Enable debug logging")
+	flag.BoolVar(&showVersion, "version", false, "Print version information and exit")
 	flag.Parse()
+
+	if showVersion {
+		fmt.Println(version.Info())
+		return
+	}
 
 	// 1. Initialize Logger
 	logger, err := observability.NewLogger(debug)
@@ -147,8 +156,12 @@ func main() {
 		observability.AgentModeGauge.Set(0)
 	}
 
+	observability.BuildInfo.WithLabelValues(version.Version, version.Commit).Set(1)
+
 	logger.Info("starting ZTRE Agent",
-		zap.String("version", "v0.4.0"),
+		zap.String("version", version.Version),
+		zap.String("commit", version.Commit),
+		zap.String("build_date", version.BuildDate),
 		zap.String("mode", string(agentMode)),
 		zap.String("tetragon_socket", socketPath),
 		zap.String("metrics_addr", metricsAddr),
@@ -262,7 +275,99 @@ func main() {
 	metricsCtx, metricsCancel := context.WithCancel(context.Background())
 	defer metricsCancel()
 
-	// 5. Setup Signal Handling for Graceful Shutdown and Hot Reloading
+	// 5. Setup Live Config, Signal Handling, and ConfigMap/Policy Hot Reloading
+	var liveCfg atomic.Pointer[config.AgentConfig]
+	liveCfg.Store(cfg)
+
+	var reloadMu sync.Mutex
+	reloadAll := func(trigger string) {
+		reloadMu.Lock()
+		defer reloadMu.Unlock()
+
+		logger.Info("hot-reloading configuration and security policies", zap.String("trigger", trigger))
+		reloadedCfg, err := config.LoadAgentConfig(configPath)
+		if err != nil {
+			logger.Error("failed to reload agent configuration", zap.String("trigger", trigger), zap.Error(err))
+		} else {
+			liveCfg.Store(reloadedCfg)
+			logger.Info("configuration reloaded successfully",
+				zap.String("trigger", trigger),
+				zap.String("mode", reloadedCfg.Agent.Mode),
+				zap.Int("excluded_namespaces", len(reloadedCfg.ExcludeNamespaces)),
+				zap.String("output_dir", reloadedCfg.Agent.Discovery.OutputDir),
+			)
+			if reloadedCfg.DecisionEngine.Thresholds.GreenMax > 0 && reloadedCfg.DecisionEngine.Thresholds.YellowMax > 0 {
+				if err := decisionEngine.UpdateThresholds(decision.ThresholdConfig{
+					GreenMax:  reloadedCfg.DecisionEngine.Thresholds.GreenMax,
+					YellowMax: reloadedCfg.DecisionEngine.Thresholds.YellowMax,
+				}); err != nil {
+					logger.Error("failed to update decision thresholds", zap.Error(err))
+				}
+			}
+		}
+
+		targetWlPath := whitelistPath
+		if reloadedCfg != nil && reloadedCfg.Agent.Discovery.WhitelistPath != "" && !whitelistPathSet {
+			targetWlPath = reloadedCfg.Agent.Discovery.WhitelistPath
+		}
+
+		if whitelist != nil {
+			if err := whitelist.Load(); err != nil && !os.IsNotExist(err) {
+				logger.Error("failed to reload whitelist", zap.String("path", whitelistPath), zap.Error(err))
+			} else {
+				if err := whitelist.LoadMulti(manualWlPath); err != nil {
+					logger.Warn("could not reload manual whitelist overrides", zap.Error(err))
+				}
+				logger.Info("validator whitelist reloaded successfully", zap.String("trigger", trigger))
+			}
+		}
+
+		if riskEngine != nil {
+			if err := riskEngine.Reload(riskPolicyPath); err != nil {
+				logger.Error("failed to reload risk scoring policy", zap.String("path", riskPolicyPath), zap.Error(err))
+			}
+		}
+
+		if wl, err := discovery.LoadWhitelist(targetWlPath); err != nil {
+			if os.IsNotExist(err) {
+				logger.Info("whitelist file not yet created, skipping discovery whitelist reload", zap.String("path", targetWlPath))
+			} else {
+				logger.Error("failed to inspect discovery whitelist", zap.String("path", targetWlPath), zap.Error(err))
+			}
+		} else {
+			logger.Info("discovery whitelist verified",
+				zap.String("path", targetWlPath),
+				zap.Int("lineages", len(wl.WhitelistedLineages)),
+			)
+		}
+	}
+
+	// Automatically publish baseline artifacts (and refresh shadow whitelist) when discovery reaches STABLE.
+	if agentMode == discovery.ModeDiscovery || agentMode == discovery.ModeShadow {
+		store.SetTransitionHook(func(from, to discovery.StabilityStatus) {
+			curCfg := liveCfg.Load()
+			if to != discovery.StatusStable || !curCfg.Agent.Discovery.AutoGenerateWhitelist {
+				return
+			}
+			logger.Info("baseline reached STABLE status, publishing report and auto-whitelist",
+				zap.String("from", from.String()),
+				zap.String("whitelist_path", whitelistPath),
+			)
+			if err := reporter.WriteReport(curCfg.Agent.Discovery.OutputDir); err != nil {
+				logger.Error("failed to write stable baseline report", zap.Error(err))
+			}
+			if err := reporter.WriteWhitelist(whitelistPath); err != nil {
+				logger.Error("failed to write stable auto-whitelist", zap.Error(err))
+			} else if whitelist != nil {
+				if err := whitelist.Load(); err != nil {
+					logger.Error("failed to load newly generated auto-whitelist", zap.Error(err))
+				} else if err := whitelist.LoadMulti(manualWlPath); err != nil {
+					logger.Warn("could not reapply manual whitelist overrides", zap.Error(err))
+				}
+			}
+		})
+	}
+
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigChan)
@@ -277,65 +382,27 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-sighupChan:
-				logger.Info("received SIGHUP, reloading configuration and whitelist")
-				reloadedCfg, err := config.LoadAgentConfig(configPath)
-				if err != nil {
-					logger.Error("failed to reload configuration on SIGHUP", zap.Error(err))
-				} else {
-					logger.Info("configuration reloaded successfully",
-						zap.String("mode", reloadedCfg.Agent.Mode),
-						zap.String("output_dir", reloadedCfg.Agent.Discovery.OutputDir),
-					)
-					if reloadedCfg.DecisionEngine.Thresholds.GreenMax > 0 && reloadedCfg.DecisionEngine.Thresholds.YellowMax > 0 {
-						if err := decisionEngine.UpdateThresholds(decision.ThresholdConfig{
-							GreenMax:  reloadedCfg.DecisionEngine.Thresholds.GreenMax,
-							YellowMax: reloadedCfg.DecisionEngine.Thresholds.YellowMax,
-						}); err != nil {
-							logger.Error("failed to update decision thresholds", zap.Error(err))
-						}
-					}
-				}
-
-				targetWlPath := whitelistPath
-				if reloadedCfg != nil && reloadedCfg.Agent.Discovery.WhitelistPath != "" && !whitelistPathSet {
-					targetWlPath = reloadedCfg.Agent.Discovery.WhitelistPath
-				}
-
-				if whitelist != nil {
-					if err := whitelist.Load(); err != nil {
-						logger.Error("failed to reload whitelist on SIGHUP", zap.String("path", whitelistPath), zap.Error(err))
-					} else {
-						if err := whitelist.LoadMulti(manualWlPath); err != nil {
-							logger.Warn("could not reload manual whitelist overrides", zap.Error(err))
-						}
-						logger.Info("validator whitelist reloaded successfully on SIGHUP")
-					}
-				}
-
-				if wl, err := discovery.LoadWhitelist(targetWlPath); err != nil {
-					if os.IsNotExist(err) {
-						logger.Info("whitelist file not yet created, skipping whitelist reload", zap.String("path", targetWlPath))
-					} else {
-						logger.Error("failed to reload whitelist on SIGHUP", zap.String("path", targetWlPath), zap.Error(err))
-					}
-				} else {
-					logger.Info("discovery whitelist reloaded successfully",
-						zap.String("path", targetWlPath),
-						zap.Int("lineages", len(wl.WhitelistedLineages)),
-					)
-				}
+				reloadAll("SIGHUP")
 			}
 		}
 	}()
 
-	// 6. Start Metrics & Health Server (/metrics & /healthz)
-	metricsServer := observability.StartMetricsServer(metricsCtx, metricsAddr, logger)
-
-	// 7. Initialize Event Buffer
+	// 6. Initialize Event Buffer & Tetragon Collector Client (so /readyz reflects live stream state)
 	eventBuffer := collector.NewEventBuffer(bufferSize, logger)
 	defer eventBuffer.Close()
 
-	// 8. Start baseline snapshot loop (discovery + shadow modes).
+	clientConfig := collector.ClientConfig{
+		SocketPath:          socketPath,
+		ReconnectInterval:   1 * time.Second,
+		MaxReconnectBackoff: 10 * time.Second,
+	}
+	tetraClient := collector.NewClient(clientConfig, eventBuffer, logger)
+
+	// 7. Start Metrics & Health Server (/metrics, /healthz, /readyz)
+	metricsServer := observability.StartMetricsServerWithReadiness(metricsCtx, metricsAddr, tetraClient.IsReady, logger)
+
+	// 8. Start baseline snapshot loop (discovery + shadow), containment watch (enforcement),
+	// and ConfigMap/policy file watcher.
 	var storeWg sync.WaitGroup
 	if agentMode == discovery.ModeDiscovery || agentMode == discovery.ModeShadow {
 		storeWg.Add(1)
@@ -344,6 +411,24 @@ func main() {
 			store.Run(streamCtx)
 		}()
 	}
+	if containmentExecutor != nil {
+		storeWg.Add(1)
+		go func() {
+			defer storeWg.Done()
+			if err := containmentExecutor.StartWatch(streamCtx); err != nil {
+				logger.Error("containment pod watch stopped with error", zap.Error(err))
+			}
+		}()
+	}
+	storeWg.Add(1)
+	go func() {
+		defer storeWg.Done()
+		watchPaths := []string{configPath, whitelistPath, manualWlPath, riskPolicyPath}
+		config.WatchFiles(streamCtx, watchPaths, 5*time.Second, func(changed []string) {
+			logger.Info("configuration or policy file change detected", zap.Strings("files", changed))
+			reloadAll("file_watcher")
+		})
+	}()
 
 	// 9. Start Consumer Worker Pool with mode-aware routing.
 	var wg sync.WaitGroup
@@ -355,7 +440,7 @@ func main() {
 			for event := range eventBuffer.Events() {
 				// Skip control-plane and infrastructure namespaces (e.g. monitoring)
 				// so ZTRE never quarantines dynamic infra workloads such as scrapers.
-				if cfg.IsNamespaceExcluded(event.Namespace) {
+				if liveCfg.Load().IsNamespaceExcluded(event.Namespace) {
 					continue
 				}
 				switch agentMode {
@@ -454,7 +539,17 @@ func main() {
 
 						// 2. Execute automated network isolation via Cilium label patching
 						if containmentExecutor != nil {
-							if err := containmentExecutor.Quarantine(ctx, event.Namespace, event.PodName, score.TotalScore); err != nil {
+							reason := fmt.Sprintf("%s: %s spawned %s (score %.1f)", class, event.ParentBinary, event.Binary, score.TotalScore)
+							if err := containmentExecutor.QuarantineWithContext(ctx, containment.QuarantineRequest{
+								Namespace:      event.Namespace,
+								PodName:        event.PodName,
+								RiskScore:      score.TotalScore,
+								Classification: string(class),
+								TriggerBinary:  event.Binary,
+								ParentBinary:   event.ParentBinary,
+								TriggerPID:     event.PID,
+								Reason:         reason,
+							}); err != nil {
 								logger.Error("failed to execute automated containment",
 									zap.String("namespace", event.Namespace),
 									zap.String("pod", event.PodName),
@@ -485,14 +580,7 @@ func main() {
 		}()
 	}
 
-	// 10. Start Tetragon Collector Client
-	clientConfig := collector.ClientConfig{
-		SocketPath:          socketPath,
-		ReconnectInterval:   1 * time.Second,
-		MaxReconnectBackoff: 10 * time.Second,
-	}
-	tetraClient := collector.NewClient(clientConfig, eventBuffer, logger)
-
+	// 10. Start Tetragon Collector Client stream
 	clientDone := make(chan struct{})
 	go func() {
 		defer close(clientDone)
@@ -522,13 +610,14 @@ func main() {
 		}
 	}
 
-	// 4. Generate report on shutdown if in discovery mode and auto-generate is on.
-	if agentMode == discovery.ModeDiscovery && cfg.Agent.Discovery.AutoGenerateWhitelist {
+	// 4. Generate report on shutdown if in discovery/shadow mode and auto-generate is on.
+	finalCfg := liveCfg.Load()
+	if (agentMode == discovery.ModeDiscovery || agentMode == discovery.ModeShadow) && finalCfg.Agent.Discovery.AutoGenerateWhitelist {
 		logger.Info("generating baseline report on shutdown",
 			zap.Int("patterns", tracker.UniquePatternCount()),
 			zap.Uint64("events", tracker.TotalEvents()),
 		)
-		if err := reporter.WriteReport(cfg.Agent.Discovery.OutputDir); err != nil {
+		if err := reporter.WriteReport(finalCfg.Agent.Discovery.OutputDir); err != nil {
 			logger.Error("failed to write shutdown report", zap.Error(err))
 		}
 		if err := reporter.WriteWhitelist(whitelistPath); err != nil {

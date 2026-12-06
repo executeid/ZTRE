@@ -128,10 +128,10 @@ git clone https://github.com/executeid/ztre.git
 cd ztre
 
 # Build the multi-stage distroless container image
-docker build -t ztre-agent:v0.4.0 -f deploy/Dockerfile .
+docker build -t ztre-agent:v0.5.0 -f deploy/Dockerfile .
 
 # If using containerd directly (e.g. k3s / kubeadm worker nodes):
-docker save ztre-agent:v0.4.0 | sudo ctr -n k8s.io images import -
+docker save ztre-agent:v0.5.0 | sudo ctr -n k8s.io images import -
 ```
 
 ### 2. Deploy Prerequisites to Cluster

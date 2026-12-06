@@ -115,6 +115,39 @@ var (
 		},
 	)
 
+	UnquarantineActionsTotal = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "ztre",
+			Name:      "unquarantine_actions_total",
+			Help:      "Total number of pod quarantine release actions executed.",
+		},
+	)
+
+	QuarantinedPodsGauge = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Namespace: "ztre",
+			Name:      "quarantined_pods",
+			Help:      "Current number of pods tracked as quarantined by this agent.",
+		},
+	)
+
+	BuildInfo = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: "ztre",
+			Name:      "build_info",
+			Help:      "Build metadata for the ZTRE agent (always 1).",
+		},
+		[]string{"version", "commit"},
+	)
+
+	TetragonStreamReadyGauge = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Namespace: "ztre",
+			Name:      "tetragon_stream_ready",
+			Help:      "Whether the Tetragon gRPC event stream is currently connected (1=ready, 0=disconnected).",
+		},
+	)
+
 	ApiErrorsTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Namespace: "ztre",
@@ -153,6 +186,10 @@ func RegisterMetrics() {
 		EventsClassifiedTotal,
 		RiskScoreHistogram,
 		ContainmentActionsTotal,
+		UnquarantineActionsTotal,
+		QuarantinedPodsGauge,
+		BuildInfo,
+		TetragonStreamReadyGauge,
 		ApiErrorsTotal,
 		AlertsDispatchedTotal,
 	)
@@ -170,13 +207,28 @@ func registerSafe(collectors ...prometheus.Collector) {
 	}
 }
 
-// StartMetricsServer starts an HTTP server serving Prometheus metrics on the given address.
+// StartMetricsServer starts an HTTP server serving Prometheus metrics and health probes.
 func StartMetricsServer(ctx context.Context, addr string, logger *zap.Logger) *http.Server {
+	return StartMetricsServerWithReadiness(ctx, addr, nil, logger)
+}
+
+// StartMetricsServerWithReadiness starts an HTTP server serving /metrics, /healthz (liveness),
+// and /readyz (readiness gated by readyFn when non-nil).
+func StartMetricsServerWithReadiness(ctx context.Context, addr string, readyFn func() bool, logger *zap.Logger) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if readyFn != nil && !readyFn() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready: tetragon stream disconnected\n"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ready\n"))
 	})
 
 	srv := &http.Server{
