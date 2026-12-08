@@ -1,0 +1,200 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-collector
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-collector-ztre
+rules:
+  - apiGroups: [""]
+    resources: [nodes, nodes/proxy, pods, services, endpoints]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-collector-ztre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-collector-ztre
+subjects:
+  - kind: ServiceAccount
+    name: otel-collector
+    namespace: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    extensions:
+      file_storage:
+        directory: /var/lib/otelcol
+
+    receivers:
+      filelog/ztre:
+        include:
+          - /var/log/pods/ztre-system_ztre-agent*/*/*.log
+        include_file_path: true
+        include_file_name: false
+        start_at: end
+        poll_interval: 200ms
+        storage: file_storage
+        operators:
+          - type: container
+            id: container-parser
+          - type: json_parser
+            id: ztre-json-parser
+            parse_from: body
+            parse_to: attributes
+            on_error: send
+
+      prometheus:
+        config:
+          scrape_configs:
+            - job_name: 'ztre-agent'
+              scrape_interval: 5s
+              kubernetes_sd_configs:
+                - role: pod
+                  namespaces:
+                    names: ['ztre-system']
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                  regex: ztre-agent
+                  action: keep
+                - source_labels: [__meta_kubernetes_pod_ip]
+                  target_label: __address__
+                  replacement: '$$1:9090'
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+                - source_labels: [__meta_kubernetes_pod_node_name]
+                  target_label: node
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: 'ztre_.*'
+                  action: keep
+
+            - job_name: 'cadvisor'
+              scrape_interval: 15s
+              kubernetes_sd_configs:
+                - role: node
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+                insecure_skip_verify: true
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              relabel_configs:
+                - target_label: __address__
+                  replacement: kubernetes.default.svc:443
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: __metrics_path__
+                  replacement: /api/v1/nodes/$$1/proxy/metrics/cadvisor
+              metric_relabel_configs:
+                - source_labels: [__name__]
+                  regex: 'container_cpu_usage_seconds_total|container_memory_rss|container_memory_working_set_bytes'
+                  action: keep
+                - source_labels: [namespace]
+                  regex: 'ztre-system|monitoring'
+                  action: keep
+
+    processors:
+      batch/logs:
+        timeout: 500ms
+        send_batch_size: 200
+      batch/metrics:
+        timeout: 2s
+        send_batch_size: 500
+
+    exporters:
+      otlphttp/openobserve_logs:
+        endpoint: http://openobserve.monitoring.svc:5080/api/default
+        headers:
+          Authorization: "${env:ZO_AUTH_HEADER}"
+          stream-name: "ztre_logs"
+        compression: gzip
+
+      otlphttp/openobserve_metrics:
+        endpoint: http://openobserve.monitoring.svc:5080/api/default
+        headers:
+          Authorization: "${env:ZO_AUTH_HEADER}"
+        compression: gzip
+
+    service:
+      extensions: [file_storage]
+      pipelines:
+        logs:
+          receivers: [filelog/ztre]
+          processors: [batch/logs]
+          exporters: [otlphttp/openobserve_logs]
+        metrics:
+          receivers: [prometheus]
+          processors: [batch/metrics]
+          exporters: [otlphttp/openobserve_metrics]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels:
+    app: otel-collector
+spec:
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      serviceAccountName: otel-collector
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.114.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config=/etc/otelcol/config.yaml"
+          securityContext:
+            runAsUser: 0
+          env:
+            - name: ZO_AUTH_HEADER
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-auth
+                  key: ZO_AUTH_HEADER
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol
+              readOnly: true
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: otelstorage
+              mountPath: /var/lib/otelcol
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: otelstorage
+          hostPath:
+            path: /var/lib/otelcol
+            type: DirectoryOrCreate

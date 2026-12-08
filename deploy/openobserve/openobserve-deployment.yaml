@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: openobserve-auth
+  namespace: monitoring
+  labels:
+    app: openobserve
+type: Opaque
+stringData:
+  ZO_ROOT_USER_EMAIL: "admin@ztre.local"
+  ZO_ROOT_USER_PASSWORD: "ZtreAdmin123!"
+  ZO_AUTH_HEADER: "Basic YWRtaW5AenRyZS5sb2NhbDpadHJlQWRtaW4xMjMh"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve
+  namespace: monitoring
+  labels:
+    app: openobserve
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openobserve
+  template:
+    metadata:
+      labels:
+        app: openobserve
+    spec:
+      containers:
+        - name: openobserve
+          image: public.ecr.aws/zinclabs/openobserve:v0.14.6
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5080
+              name: http
+          env:
+            - name: ZO_ROOT_USER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-auth
+                  key: ZO_ROOT_USER_EMAIL
+            - name: ZO_ROOT_USER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: openobserve-auth
+                  key: ZO_ROOT_USER_PASSWORD
+            - name: ZO_DATA_DIR
+              value: "/data"
+            - name: ZO_HTTP_PORT
+              value: "5080"
+            - name: ZO_PROMETHEUS_ENABLED
+              value: "true"
+            - name: ZO_COMPACT_DATA_RETENTION_DAYS
+              value: "7"
+            - name: ZO_MAX_FILE_RETENTION_TIME
+              value: "60"
+            - name: ZO_FILE_PUSH_INTERVAL
+              value: "10"
+            - name: ZO_MAX_FILE_SIZE_IN_MEMORY
+              value: "32"
+            - name: ZO_TELEMETRY
+              value: "false"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 5080
+            initialDelaySeconds: 15
+            periodSeconds: 15
+      volumes:
+        # For production persistence, replace emptyDir with a PersistentVolumeClaim.
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openobserve
+  namespace: monitoring
+  labels:
+    app: openobserve
+spec:
+  type: NodePort
+  ports:
+    - port: 5080
+      targetPort: 5080
+      nodePort: 30580
+      protocol: TCP
+      name: http
+  selector:
+    app: openobserve

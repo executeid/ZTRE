@@ -1,0 +1,168 @@
+{
+  "title": "ZTRE Security Operations",
+  "description": "Real-time ZTRE eBPF/Tetragon telemetry, risk scoring, containment actions, and live forensic JSON logs",
+  "panels": [
+    {
+      "id": "panel_stream_ready",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_tetragon_stream_ready",
+      "customQuery": true,
+      "fields": { "stream": "ztre_tetragon_stream_ready", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Tetragon Stream Ready", "description": "1 = gRPC event stream connected, 0 = disconnected", "show_legends": false }
+    },
+    {
+      "id": "panel_agent_mode",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_agent_mode",
+      "customQuery": true,
+      "fields": { "stream": "ztre_agent_mode", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Agent Mode (0=Disc,1=Shad,2=Enf)", "description": "Active ZTRE operational mode", "show_legends": false }
+    },
+    {
+      "id": "panel_quarantined_pods",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_quarantined_pods",
+      "customQuery": true,
+      "fields": { "stream": "ztre_quarantined_pods", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Active Quarantined Pods", "description": "Pods currently isolated via ztre/quarantine=true", "show_legends": false }
+    },
+    {
+      "id": "panel_containment_total",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_containment_actions_total",
+      "customQuery": true,
+      "fields": { "stream": "ztre_containment_actions_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Containment Actions Total", "description": "Cumulative automated containment actions", "show_legends": false }
+    },
+    {
+      "id": "panel_events_dropped",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_events_dropped_total",
+      "customQuery": true,
+      "fields": { "stream": "ztre_events_dropped_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Events Dropped", "description": "Events dropped from ring buffer", "show_legends": false }
+    },
+    {
+      "id": "panel_api_errors",
+      "type": "metric",
+      "queryType": "promql",
+      "query": "ztre_api_errors_total",
+      "customQuery": true,
+      "fields": { "stream": "ztre_api_errors_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "K8s API Errors", "description": "Containment API patch errors", "show_legends": false }
+    },
+    {
+      "id": "panel_events_ingested",
+      "type": "line",
+      "queryType": "promql",
+      "query": "sum(rate(ztre_events_ingested_total[1m])) by (event_type, namespace)",
+      "customQuery": true,
+      "fields": { "stream": "ztre_events_ingested_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Events Ingested Rate (1m)", "description": "Tetragon ingestion rate by event_type and namespace", "show_legends": true }
+    },
+    {
+      "id": "panel_classification_rate",
+      "type": "line",
+      "queryType": "promql",
+      "query": "sum(rate(ztre_events_classified_total[1m])) by (status)",
+      "customQuery": true,
+      "fields": { "stream": "ztre_events_classified_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Lineage Classification Rate (1m)", "description": "NORMAL vs SUSPICIOUS vs ANOMALOUS events/sec", "show_legends": true }
+    },
+    {
+      "id": "panel_containment_rate",
+      "type": "line",
+      "queryType": "promql",
+      "query": "sum(increase(ztre_containment_actions_total[1m]))",
+      "customQuery": true,
+      "fields": { "stream": "ztre_containment_actions_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Containment Actions (1m increase)", "description": "Automated quarantines triggered per minute", "show_legends": true }
+    },
+    {
+      "id": "panel_alerts_dispatched",
+      "type": "line",
+      "queryType": "promql",
+      "query": "sum(rate(ztre_decision_alerts_dispatched_total[1m])) by (sink)",
+      "customQuery": true,
+      "fields": { "stream": "ztre_decision_alerts_dispatched_total", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Alerts Dispatched Rate by Sink (1m)", "description": "Alert emission rate by sink (stdout/webhook)", "show_legends": true }
+    },
+    {
+      "id": "panel_parse_latency",
+      "type": "line",
+      "queryType": "promql",
+      "query": "histogram_quantile(0.99, sum(rate(ztre_event_parse_duration_seconds_bucket[1m])) by (le))",
+      "customQuery": true,
+      "fields": { "stream": "ztre_event_parse_duration_seconds_bucket", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Event Parse Latency P99 (sec)", "description": "99th percentile Tetragon event parse latency", "show_legends": true }
+    },
+    {
+      "id": "panel_agent_memory",
+      "type": "line",
+      "queryType": "promql",
+      "query": "sum(container_memory_rss{namespace=~\"ztre-system|monitoring\"}) by (pod)",
+      "customQuery": true,
+      "fields": { "stream": "container_memory_rss", "stream_type": "metrics", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Agent & Monitoring Memory RSS (Bytes)", "description": "Container RSS footprint in ztre-system & monitoring", "show_legends": true }
+    },
+    {
+      "id": "panel_live_alerts_table",
+      "type": "table",
+      "queryType": "sql",
+      "query": "SELECT _timestamp, namespace, pod, action, classification, risk_score, parent, binary, args FROM \"ztre_logs\" WHERE msg = 'SECURITY ALERT EMITTED' OR msg LIKE '%quarantin%' ORDER BY _timestamp DESC LIMIT 50",
+      "customQuery": true,
+      "fields": { "stream": "ztre_logs", "stream_type": "logs", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Live Security Alerts & Containment Feed", "description": "Structured security alert records from ztre-agent JSON logs", "show_legends": false }
+    },
+    {
+      "id": "panel_top_lineage_table",
+      "type": "table",
+      "queryType": "sql",
+      "query": "SELECT parent, binary, classification, action, COUNT(*) AS hits, MAX(risk_score) AS max_score FROM \"ztre_logs\" WHERE msg = 'SECURITY ALERT EMITTED' GROUP BY parent, binary, classification, action ORDER BY hits DESC LIMIT 30",
+      "customQuery": true,
+      "fields": { "stream": "ztre_logs", "stream_type": "logs", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Top Anomalous / Suspicious Lineages", "description": "Aggregated parent -> binary attack lineages", "show_legends": false }
+    },
+    {
+      "id": "panel_top_pods_table",
+      "type": "table",
+      "queryType": "sql",
+      "query": "SELECT namespace, pod, COUNT(*) AS alerts, MAX(risk_score) AS max_risk FROM \"ztre_logs\" WHERE msg = 'SECURITY ALERT EMITTED' GROUP BY namespace, pod ORDER BY alerts DESC LIMIT 25",
+      "customQuery": true,
+      "fields": { "stream": "ztre_logs", "stream_type": "logs", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Top Alerting Pods", "description": "Pods ranked by security alert volume and max risk score", "show_legends": false }
+    },
+    {
+      "id": "panel_raw_logs_table",
+      "type": "table",
+      "queryType": "sql",
+      "query": "SELECT _timestamp, level, msg, namespace, pod, action, risk_score, parent, binary, args, body FROM \"ztre_logs\" ORDER BY _timestamp DESC LIMIT 100",
+      "customQuery": true,
+      "fields": { "stream": "ztre_logs", "stream_type": "logs", "x": [], "y": [], "filter": [] },
+      "config": { "title": "Original ztre-agent JSON Logs", "description": "Full raw JSON log lines emitted by ztre-agent", "show_legends": false }
+    }
+  ],
+  "layouts": [
+    { "x": 0, "y": 0, "w": 2, "h": 3, "i": 1, "panelId": "panel_stream_ready", "static": false },
+    { "x": 2, "y": 0, "w": 2, "h": 3, "i": 2, "panelId": "panel_agent_mode", "static": false },
+    { "x": 4, "y": 0, "w": 2, "h": 3, "i": 3, "panelId": "panel_quarantined_pods", "static": false },
+    { "x": 6, "y": 0, "w": 2, "h": 3, "i": 4, "panelId": "panel_containment_total", "static": false },
+    { "x": 8, "y": 0, "w": 2, "h": 3, "i": 5, "panelId": "panel_events_dropped", "static": false },
+    { "x": 10, "y": 0, "w": 2, "h": 3, "i": 6, "panelId": "panel_api_errors", "static": false },
+    { "x": 0, "y": 3, "w": 6, "h": 5, "i": 7, "panelId": "panel_events_ingested", "static": false },
+    { "x": 6, "y": 3, "w": 6, "h": 5, "i": 8, "panelId": "panel_classification_rate", "static": false },
+    { "x": 0, "y": 8, "w": 6, "h": 5, "i": 9, "panelId": "panel_containment_rate", "static": false },
+    { "x": 6, "y": 8, "w": 6, "h": 5, "i": 10, "panelId": "panel_alerts_dispatched", "static": false },
+    { "x": 0, "y": 13, "w": 6, "h": 5, "i": 11, "panelId": "panel_parse_latency", "static": false },
+    { "x": 6, "y": 13, "w": 6, "h": 5, "i": 12, "panelId": "panel_agent_memory", "static": false },
+    { "x": 0, "y": 18, "w": 12, "h": 7, "i": 13, "panelId": "panel_live_alerts_table", "static": false },
+    { "x": 0, "y": 25, "w": 6, "h": 6, "i": 14, "panelId": "panel_top_lineage_table", "static": false },
+    { "x": 6, "y": 25, "w": 6, "h": 6, "i": 15, "panelId": "panel_top_pods_table", "static": false },
+    { "x": 0, "y": 31, "w": 12, "h": 8, "i": 16, "panelId": "panel_raw_logs_table", "static": false }
+  ]
+}

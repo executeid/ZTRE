@@ -46,11 +46,22 @@ for i in 1 2 3; do
 done
 log_pass "All 3 attack target pods running"
 
-# Metrics source: Prometheus over a port-forward (bastion has no route to pod IPs)
-pkill -f "port-forward.*prometheus.*9092" 2>/dev/null || true
+# Metrics source: OpenObserve PromQL (preferred) or legacy Prometheus over port-forward
+pkill -f "port-forward.*(openobserve|prometheus).*9092" 2>/dev/null || true
 sleep 1
-kubectl port-forward -n monitoring svc/prometheus 9092:9090 --address 127.0.0.1 \
-    >/tmp/concurrent-prom-pf.log 2>&1 &
+ZO_USER="${ZO_USER:-admin@ztre.local}"
+ZO_PASS="${ZO_PASS:-ZtreAdmin123!}"
+if kubectl get svc openobserve -n monitoring >/dev/null 2>&1; then
+    PROM_API_BASE="http://127.0.0.1:9092/api/default/prometheus/api/v1/query"
+    PROM_AUTH=(-u "${ZO_USER}:${ZO_PASS}")
+    kubectl port-forward -n monitoring svc/openobserve 9092:5080 --address 127.0.0.1 \
+        >/tmp/concurrent-prom-pf.log 2>&1 &
+else
+    PROM_API_BASE="http://127.0.0.1:9092/api/v1/query"
+    PROM_AUTH=()
+    kubectl port-forward -n monitoring svc/prometheus 9092:9090 --address 127.0.0.1 \
+        >/tmp/concurrent-prom-pf.log 2>&1 &
+fi
 PF_PID=$!
 sleep 4
 
@@ -58,7 +69,7 @@ promval() {
     local expr="$1"
     local enc
     enc=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$expr")
-    curl -sf "http://127.0.0.1:9092/api/v1/query?query=${enc}" 2>/dev/null | python3 -c '
+    curl -sf "${PROM_AUTH[@]}" "${PROM_API_BASE}?query=${enc}" 2>/dev/null | python3 -c '
 import json,sys
 try:
     r=json.load(sys.stdin)["data"]["result"]
