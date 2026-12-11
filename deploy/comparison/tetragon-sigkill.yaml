@@ -1,0 +1,25 @@
+# Arm "sigkill": Tetragon's built-in destructive response.
+# Any outbound TCP connect by a busybox applet (nc, wget, ...) in the web pod kills
+# that process. In-kernel matchBinaries sees the resolved path /bin/busybox, not the
+# /usr/bin/nc symlink that Tetragon reports in user space.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: cmp-sigkill-nc-connect
+  namespace: ztre-cmp
+spec:
+  podSelector:
+    matchLabels:
+      app: vulnerable-web
+  kprobes:
+  - call: "tcp_connect"
+    syscall: false
+    args:
+    - index: 0
+      type: "sock"
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values: ["/bin/busybox"]
+      matchActions:
+      - action: Sigkill

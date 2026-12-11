@@ -293,11 +293,33 @@ func (e *Executor) QuarantineWithContext(ctx context.Context, req QuarantineRequ
 		annotations[AnnotationReason] = req.Reason
 	}
 
+	patchLabels := map[string]interface{}{
+		QuarantineLabelKey: QuarantineLabelValue,
+	}
+
+	// Detach the Pod from Service endpoints by removing the labels Service selectors use.
+	// Fail open: if the lookup fails, the network quarantine label is still applied.
+	var detached []string
+	if removed, lookupErr := e.serviceSelectorLabels(ctx, req.Namespace, req.PodName); lookupErr != nil {
+		e.logger.Warn("service detach lookup failed; applying quarantine label only",
+			zap.String("namespace", req.Namespace),
+			zap.String("pod", req.PodName),
+			zap.Error(lookupErr),
+		)
+	} else if len(removed) > 0 {
+		encoded, encErr := encodeOriginalLabels(removed)
+		if encErr == nil {
+			annotations[AnnotationOriginalLabels] = encoded
+			for key := range removed {
+				patchLabels[key] = nil
+				detached = append(detached, key)
+			}
+		}
+	}
+
 	patchMap := map[string]interface{}{
 		"metadata": map[string]interface{}{
-			"labels": map[string]string{
-				QuarantineLabelKey: QuarantineLabelValue,
-			},
+			"labels":      patchLabels,
 			"annotations": annotations,
 		},
 	}
@@ -347,6 +369,7 @@ func (e *Executor) QuarantineWithContext(ctx context.Context, req QuarantineRequ
 		zap.String("applied_label", fmt.Sprintf("%s=%s", QuarantineLabelKey, QuarantineLabelValue)),
 		zap.Float64("risk_score", req.RiskScore),
 		zap.Duration("latency", latency),
+		zap.Strings("detached_service_labels", detached),
 		zap.String("enforcement", "CiliumNetworkPolicy active (Deny All Ingress/Egress)"),
 		zap.String("forensic_status", "Pod preserved running; volatile memory intact (zero process kill)"),
 	)
@@ -367,11 +390,27 @@ func (e *Executor) Unquarantine(ctx context.Context, namespace, podName, reason 
 		annotations[AnnotationReleaseReason] = reason
 	}
 
+	restoreLabels := map[string]interface{}{
+		QuarantineLabelKey: nil,
+	}
+
+	// Restore the Service selector labels removed at quarantine time.
+	if pod, getErr := e.client.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{}); getErr == nil {
+		original, decErr := decodeOriginalLabels(pod.Annotations[AnnotationOriginalLabels])
+		if decErr != nil {
+			e.logger.Warn("cannot restore original labels", zap.Error(decErr))
+		}
+		for key, value := range original {
+			restoreLabels[key] = value
+		}
+		if len(original) > 0 {
+			annotations[AnnotationOriginalLabels] = nil
+		}
+	}
+
 	patchMap := map[string]interface{}{
 		"metadata": map[string]interface{}{
-			"labels": map[string]interface{}{
-				QuarantineLabelKey: nil,
-			},
+			"labels":      restoreLabels,
 			"annotations": annotations,
 		},
 	}

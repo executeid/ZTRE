@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Service endpoint detachment on quarantine (`pkg/containment/detach.go`): labels used by any Service selector that matches the Pod are removed in the same patch as `ztre/quarantine`, and recorded in the `ztre/original-labels` annotation. The Pod leaves the Service endpoints, the ReplicaSet releases it and starts a clean replacement, and the quarantined Pod keeps running for forensics. `Unquarantine` restores the recorded labels. Lookup failures fail open (quarantine label is still applied).
+- `tests/cluster/service_detach_test.sh`: verifies endpoint removal, ReplicaSet release, replacement serving traffic, and zero restarts.
+
+### Changed
+- Agent RBAC (`deploy/rbac.yaml`, Helm `ClusterRole`) gains `get`, `list` on `services`.
+- `tests/cluster/soak_test.sh` rewritten: scrapes the agent `/metrics` directly (Prometheus no longer required), always attacks a fresh Running non-quarantined Pod, waits up to 30 s for the label instead of a fixed 4 s, and records each attack (`attacks.jsonl`, agent log excerpt) plus a `summary.json` in a timestamped evidence directory.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added
