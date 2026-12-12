@@ -1,0 +1,68 @@
+# Two-phase containment, phase 1: in-kernel network freeze for quarantined pods.
+#
+# Installed once, alongside ztre-quarantine-policy (Cilium). It selects nothing
+# until ZTRE labels a pod ztre/quarantine=true. From that moment every process in
+# the pod, whatever its binary, gets EPERM from the BPF LSM hooks below:
+#
+#   socket_connect  no new connections (egress, DNS, lateral movement)
+#   socket_sendmsg  nothing leaves through sockets that are already open
+#                   (attacker gets no output, exfiltration stops)
+#   socket_recvmsg  no commands arrive through sockets that are already open
+#
+# Processes are not killed and the pod keeps running, so it stays available for
+# forensics. Phase 2 (Cilium) then cuts the pod off at the network layer, which
+# also covers ingress and traffic this policy does not see. Removing the label
+# (unquarantine) lifts both phases.
+#
+# Only AF_INET/AF_INET6 sockets are frozen. Netlink and unix sockets stay usable:
+# runc init needs netlink to start a process in the pod, so freezing every
+# socket would also break kubectl exec, the investigator's way in.
+#
+# No matchBinaries: the freeze applies to every binary, so it does not depend on
+# knowing the attacker's tool (busybox applets all resolve to /bin/busybox).
+# Uses LSM hooks because the node kernel lacks CONFIG_BPF_KPROBE_OVERRIDE.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: ztre-quarantine-freeze
+spec:
+  podSelector:
+    matchLabels:
+      ztre/quarantine: "true"
+  lsmhooks:
+  - hook: "socket_connect"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      matchActions:
+      - action: Override
+        argError: -1
+  - hook: "socket_sendmsg"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      matchActions:
+      - action: Override
+        argError: -1
+  - hook: "socket_recvmsg"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      matchActions:
+      - action: Override
+        argError: -1
