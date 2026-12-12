@@ -1,0 +1,34 @@
+{
+  "run_id": "20261211-152033",
+  "agent_pod": "ztre-agent-q89lm",
+  "agent_image": "ghcr.io/executeid/ztre-agent:v0.5.1-dev",
+  "git_commit": "bd122b6",
+  "duration_s": 3600,
+  "samples": 60,
+  "cpu_millicores": {
+    "avg": 30.3,
+    "peak": 35.0
+  },
+  "memory_mib": {
+    "start": 50.9,
+    "end": 52.6,
+    "avg": 51.1,
+    "peak": 54.1
+  },
+  "goroutines": {
+    "start": 37,
+    "end": 35
+  },
+  "events_ingested_during_run": 279539,
+  "events_dropped_during_run": 0,
+  "api_errors_during_run": 0,
+  "attacks": {
+    "injected": 11,
+    "contained": 11,
+    "missed": 0
+  },
+  "agent_restarts": {
+    "start": 0,
+    "end": 0
+  }
+}
