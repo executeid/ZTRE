@@ -8,8 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Two-phase containment (`deploy/tetragon-quarantine-freeze.yaml`, `scripts/install-quarantine-freeze.sh`, Helm `tetragon.quarantineFreeze`, off by default): a Tetragon BPF LSM policy blocks a quarantined Pod's IPv4/IPv6 sockets as soon as the label is applied, without killing processes. Kubelet probe traffic is exempt.
+- `tests/cluster/comparison_experiment.sh`: `ztre2` arm, attacker interactive-time and Cilium convergence measurements; results in `docs/experiments/2026-12-11/`.
 - Service endpoint detachment on quarantine (`pkg/containment/detach.go`): labels used by any Service selector that matches the Pod are removed in the same patch as `ztre/quarantine`, and recorded in the `ztre/original-labels` annotation. The Pod leaves the Service endpoints, the ReplicaSet releases it and starts a clean replacement, and the quarantined Pod keeps running for forensics. `Unquarantine` restores the recorded labels. Lookup failures fail open (quarantine label is still applied).
 - `tests/cluster/service_detach_test.sh`: verifies endpoint removal, ReplicaSet release, replacement serving traffic, and zero restarts.
+
+### Fixed
+- The quarantine `CiliumClusterwideNetworkPolicy` denied ingress from the local node, so kubelet liveness probes failed and quarantined containers were restarted, losing the forensic state. The local node is now allowed.
 
 ### Changed
 - Agent RBAC (`deploy/rbac.yaml`, Helm `ClusterRole`) gains `get`, `list` on `services`.

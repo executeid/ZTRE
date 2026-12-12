@@ -1,0 +1,68 @@
+{{- if .Values.tetragon.quarantineFreeze.enabled }}
+{{- /* Phase 1 of two-phase containment; see deploy/tetragon-quarantine-freeze.yaml. */}}
+{{- $list := list }}
+{{- if not .Values.tetragon.quarantineFreeze.probeSourceIPs }}
+{{- fail "tetragon.quarantineFreeze.probeSourceIPs is required when the freeze is enabled" }}
+{{- end }}
+{{- range .Values.tetragon.quarantineFreeze.probeSourceIPs }}
+{{- $list = append $list (printf "%q" (printf "%s/32" .)) }}
+{{- $list = append $list (printf "%q" (printf "::ffff:%s/128" .)) }}
+{{- end }}
+{{- $cidrs := join ", " $list }}
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: {{ include "ztre.fullname" . }}-quarantine-freeze
+  labels:
+    {{- include "ztre.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      ztre/quarantine: "true"
+  lsmhooks:
+  - hook: "socket_connect"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      - index: 0
+        operator: "NotDAddr"
+        values: [{{ $cidrs }}]
+      matchActions:
+      - action: Override
+        argError: -1
+  - hook: "socket_sendmsg"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      - index: 0
+        operator: "NotDAddr"
+        values: [{{ $cidrs }}]
+      matchActions:
+      - action: Override
+        argError: -1
+  - hook: "socket_recvmsg"
+    args:
+    - index: 0
+      type: "socket"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Family"
+        values: ["AF_INET", "AF_INET6"]
+      - index: 0
+        operator: "NotDAddr"
+        values: [{{ $cidrs }}]
+      matchActions:
+      - action: Override
+        argError: -1
+{{- end }}

@@ -36,6 +36,13 @@ tetragon:
   socketPath: /var/run/tetragon/tetragon.sock
   reconnectIntervalMs: 2000
   bufferSize: 50000
+  # Two-phase containment: an in-kernel socket freeze that applies as soon as a pod is
+  # labelled, while Cilium takes several seconds to converge. Needs BPF LSM on the nodes.
+  quarantineFreeze:
+    enabled: false
+    # CiliumInternalIP of every node (kubelet probe sources); required when enabled:
+    #   kubectl get ciliumnodes -o jsonpath='{.items[*].spec.addresses[?(@.type=="CiliumInternalIP")].ip}'
+    probeSourceIPs: []
 
 thresholds:
   greenMax: 39
