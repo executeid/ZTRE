@@ -7,6 +7,7 @@ excludeNamespaces:
   - monitoring
   - cilium-monitoring
   - observability
+  - boutique-load   # Online Boutique load generator (test equipment)
 
 agent:
   mode: enforcement
@@ -102,11 +103,13 @@ riskPolicy:
         - database
         - secrets
         - auth
+        - boutique-data
       score: 100
     high:
       namespaces:
         - api
         - messaging
+        - boutique-app
       score: 75
     medium:
       namespaces:
@@ -117,6 +120,7 @@ riskPolicy:
         - frontend
         - static
         - ztre-test
+        - boutique-web
       score: 25
     default_score: 50
 
