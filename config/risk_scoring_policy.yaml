@@ -36,11 +36,13 @@ asset_criticality:
       - database
       - secrets
       - auth
+      - boutique-data
     score: 100
   high:
     namespaces:
       - api
       - messaging
+      - boutique-app
     score: 75
   medium:
     namespaces:
@@ -50,5 +52,6 @@ asset_criticality:
     namespaces:
       - frontend
       - static
+      - boutique-web
     score: 25
   default_score: 50
