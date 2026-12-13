@@ -30,4 +30,9 @@ type SecurityEvent struct {
 	NodeName     string    `json:"node_name"`
 	WorkloadKind string    `json:"workload_kind,omitempty"`
 	WorkloadName string    `json:"workload_name,omitempty"`
+	// FilePath is the path argument of a file kprobe (e.g. sys_openat).
+	FilePath string `json:"file_path,omitempty"`
+	// FileWrite is true when the file kprobe opened the path for writing
+	// (O_WRONLY, O_RDWR, O_CREAT or O_TRUNC).
+	FileWrite bool `json:"file_write,omitempty"`
 }

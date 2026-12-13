@@ -236,3 +236,73 @@ func TestParser_EdgeCases(t *testing.T) {
 		t.Fatalf("expected nil event for pod with empty namespace, got ev=%v, err=%v", ev, err)
 	}
 }
+
+func TestParser_KprobeOpenatFlags(t *testing.T) {
+	cases := []struct {
+		name      string
+		flags     int32
+		wantWrite bool
+	}{
+		{"O_RDONLY", 0, false},
+		{"O_RDONLY|O_CLOEXEC", 0x80000, false},
+		{"O_WRONLY", 0x1, true},
+		{"O_RDWR", 0x2, true},
+		{"O_WRONLY|O_CREAT|O_TRUNC", 0x241, true},
+		{"O_CREAT only", 0x40, true},
+	}
+	for _, tc := range cases {
+		raw := &tetragon.GetEventsResponse{
+			Event: &tetragon.GetEventsResponse_ProcessKprobe{
+				ProcessKprobe: &tetragon.ProcessKprobe{
+					FunctionName: "__x64_sys_openat",
+					Process: &tetragon.Process{
+						Binary:    "/app/server",
+						Arguments: "--config /etc/app.yaml",
+						Pod:       &tetragon.Pod{Namespace: "ztre-test", Name: "p"},
+					},
+					Args: []*tetragon.KprobeArgument{
+						{Arg: &tetragon.KprobeArgument_IntArg{IntArg: -100}},
+						{Arg: &tetragon.KprobeArgument_StringArg{StringArg: "/etc/localtime"}},
+						{Arg: &tetragon.KprobeArgument_IntArg{IntArg: tc.flags}},
+					},
+				},
+			},
+		}
+		ev, err := NewParser().Parse(raw)
+		if err != nil || ev == nil {
+			t.Fatalf("%s: parse failed: %v", tc.name, err)
+		}
+		if ev.FilePath != "/etc/localtime" {
+			t.Errorf("%s: FilePath = %q", tc.name, ev.FilePath)
+		}
+		if ev.FileWrite != tc.wantWrite {
+			t.Errorf("%s: FileWrite = %v, want %v", tc.name, ev.FileWrite, tc.wantWrite)
+		}
+	}
+}
+
+func TestParser_KprobeOpenFlags(t *testing.T) {
+	raw := func(flags int32) *tetragon.GetEventsResponse {
+		return &tetragon.GetEventsResponse{
+			Event: &tetragon.GetEventsResponse_ProcessKprobe{
+				ProcessKprobe: &tetragon.ProcessKprobe{
+					FunctionName: "__x64_sys_open",
+					Process: &tetragon.Process{
+						Binary: "/bin/busybox",
+						Pod:    &tetragon.Pod{Namespace: "ztre-test", Name: "p"},
+					},
+					Args: []*tetragon.KprobeArgument{
+						{Arg: &tetragon.KprobeArgument_StringArg{StringArg: "/etc/passwd"}},
+						{Arg: &tetragon.KprobeArgument_IntArg{IntArg: flags}},
+					},
+				},
+			},
+		}
+	}
+	for flags, want := range map[int32]bool{0: false, 0x8000: false, 0x241: true, 0x401: true} {
+		ev, _ := NewParser().Parse(raw(flags))
+		if ev.FilePath != "/etc/passwd" || ev.FileWrite != want {
+			t.Errorf("flags %#x: got path %q write %v, want write %v", flags, ev.FilePath, ev.FileWrite, want)
+		}
+	}
+}

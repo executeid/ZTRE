@@ -12,13 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/cluster/comparison_experiment.sh`: `ztre2` arm, attacker interactive-time and Cilium convergence measurements; results in `docs/experiments/2026-12-11/`.
 - Service endpoint detachment on quarantine (`pkg/containment/detach.go`): labels used by any Service selector that matches the Pod are removed in the same patch as `ztre/quarantine`, and recorded in the `ztre/original-labels` annotation. The Pod leaves the Service endpoints, the ReplicaSet releases it and starts a clean replacement, and the quarantined Pod keeps running for forensics. `Unquarantine` restores the recorded labels. Lookup failures fail open (quarantine label is still applied).
 - `tests/cluster/service_detach_test.sh`: verifies endpoint removal, ReplicaSet release, replacement serving traffic, and zero restarts.
+- Detection of raw network tools (`nc`, `ncat`, `netcat`, `socat`, `telnet`) without an exec flag, as new severity key `network_tool` (85). `nc <host> <port> < /etc/passwd` previously scored as a default process.
+- Reverse-shell detection for interpreter one-liners (`python -c`, `perl -e`, `ruby -e/-rsocket`, `php -r`, `node -e`) using sockets, `fsockopen`, `pty.spawn`, `child_process` or `/dev/tcp`; `socat ... exec:`/`system:`; and `nc --exec/--sh-exec/--lua-exec` and combined short flags such as `-nve`.
+- `ash`, `tcsh`, `mksh` and `busybox sh`/`busybox ash` count as shells for `bash_spawn`.
+- TracingPolicy `sys-file-open-write-legacy` hooks `sys_open`, which musl libc (Alpine, busybox) uses on x86_64. `/etc` writes from Alpine-based containers were not reported before.
 
 ### Fixed
 - The quarantine `CiliumClusterwideNetworkPolicy` denied ingress from the local node, so kubelet liveness probes failed and quarantined containers were restarted, losing the forensic state. The local node is now allowed.
 
 ### Changed
+- Context score for `SUSPICIOUS` (parent with no learned children) raised from 50 to 100, equal to `ANOMALOUS`. A web server spawning `sh` was previously trusted more than a known parent spawning an unexpected child.
 - Agent RBAC (`deploy/rbac.yaml`, Helm `ClusterRole`) gains `get`, `list` on `services`.
 - `tests/cluster/soak_test.sh` rewritten: scrapes the agent `/metrics` directly (Prometheus no longer required), always attacks a fresh Running non-quarantined Pod, waits up to 30 s for the label instead of a fixed 4 s, and records each attack (`attacks.jsonl`, agent log excerpt) plus a `summary.json` in a timestamped evidence directory.
+
+### Fixed
+- False containment of healthy Pods: `file_write_etc` fired on any `/etc/` open, including reads, so a container start (`/etc/localtime`, `runc init` reading `/etc/ld.so.cache`) or a `kubectl exec` scored 70 in default-criticality namespaces. The TracingPolicy now filters on write flags in the kernel (`Mask` O_WRONLY|O_RDWR|O_CREAT|O_TRUNC), and the agent re-checks the flags and matches the opened path (`SecurityEvent.FilePath`, `FileWrite`) instead of the process command line.
+- Alert flood: the unfiltered `sys_close` kprobe was removed. It emitted one event per `close(2)` of every Pod process (about 3.9k alerts per day from one idle web Pod).
+- Kprobe events are no longer scored with process rules, so a shell's file activity is not counted as a new shell spawn.
 
 ## [0.5.0] - 2026-12-06
 
