@@ -150,6 +150,10 @@ kubectl apply -f deploy/cilium-quarantine-policy.yaml
 
 # 4. Deploy Tetragon kernel tracing policy
 kubectl apply -f deploy/tetragon-tracing-policy.yaml
+
+# 5. Optional, recommended: two-phase containment (needs BPF LSM on the nodes).
+#    Freezes a quarantined pod's sockets while Cilium is still converging.
+scripts/install-quarantine-freeze.sh
 ```
 
 ### 3. Deploy ZTRE ConfigMap and DaemonSet

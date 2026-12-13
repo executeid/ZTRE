@@ -1,0 +1,34 @@
+{
+  "run_id": "20261211-151958",
+  "pod": "vulnerable-web-74dcbbd95c-pv4qn",
+  "pod_ip": "10.0.1.253",
+  "service": "vulnerable-web",
+  "label_latency_ms": 173,
+  "endpoint_removal_ms": 248,
+  "endpoints_before": [
+    "10.0.1.253"
+  ],
+  "endpoints_after": [
+    "10.0.1.142"
+  ],
+  "http_before": "200",
+  "http_after": "200",
+  "labels_after": {
+    "pod-template-hash": "74dcbbd95c",
+    "tier": "frontend",
+    "ztre/quarantine": "true"
+  },
+  "original_labels": "{\"app\":\"vulnerable-web\"}",
+  "restarts": 0,
+  "checks": {
+    "quarantine_label": true,
+    "pod_running": true,
+    "zero_restarts": true,
+    "same_pod_uid": true,
+    "removed_from_endpoints": true,
+    "released_by_replicaset": true,
+    "replacement_serving": true,
+    "original_labels_recorded": true
+  },
+  "verdict": "PASS"
+}

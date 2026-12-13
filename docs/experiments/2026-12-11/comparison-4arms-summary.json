@@ -1,0 +1,78 @@
+{
+  "control": {
+    "trials": 10,
+    "attacker_connected_pct": 100.0,
+    "attacker_session_present_pct": 100.0,
+    "pid1_unchanged_pct": 100.0,
+    "zero_restart_pct": 100.0,
+    "service_http_200_pct": 100.0,
+    "residual_egress_pct": 100.0,
+    "residual_ingress_pct": 100.0,
+    "quarantine_label_ms_median": null,
+    "egress_blocked_ms_median": null,
+    "egress_blocked_within_cap_pct": 0.0,
+    "egress_outcomes": {
+      "reachable": 10,
+      "dropped": 0,
+      "denied": 0,
+      "killed": 0
+    }
+  },
+  "sigkill": {
+    "trials": 10,
+    "attacker_connected_pct": 0.0,
+    "attacker_session_present_pct": 0.0,
+    "pid1_unchanged_pct": 100.0,
+    "zero_restart_pct": 100.0,
+    "service_http_200_pct": 100.0,
+    "residual_egress_pct": 0.0,
+    "residual_ingress_pct": 100.0,
+    "quarantine_label_ms_median": null,
+    "egress_blocked_ms_median": null,
+    "egress_blocked_within_cap_pct": 0.0,
+    "egress_outcomes": {
+      "reachable": 0,
+      "dropped": 0,
+      "denied": 0,
+      "killed": 10
+    }
+  },
+  "override": {
+    "trials": 10,
+    "attacker_connected_pct": 0.0,
+    "attacker_session_present_pct": 0.0,
+    "pid1_unchanged_pct": 100.0,
+    "zero_restart_pct": 100.0,
+    "service_http_200_pct": 100.0,
+    "residual_egress_pct": 0.0,
+    "residual_ingress_pct": 100.0,
+    "quarantine_label_ms_median": null,
+    "egress_blocked_ms_median": null,
+    "egress_blocked_within_cap_pct": 0.0,
+    "egress_outcomes": {
+      "reachable": 0,
+      "dropped": 0,
+      "denied": 10,
+      "killed": 0
+    }
+  },
+  "ztre": {
+    "trials": 10,
+    "attacker_connected_pct": 100.0,
+    "attacker_session_present_pct": 100.0,
+    "pid1_unchanged_pct": 100.0,
+    "zero_restart_pct": 100.0,
+    "service_http_200_pct": 100.0,
+    "residual_egress_pct": 0.0,
+    "residual_ingress_pct": 0.0,
+    "quarantine_label_ms_median": 73.5,
+    "egress_blocked_ms_median": 25295.5,
+    "egress_blocked_within_cap_pct": 100.0,
+    "egress_outcomes": {
+      "reachable": 0,
+      "dropped": 10,
+      "denied": 0,
+      "killed": 0
+    }
+  }
+}

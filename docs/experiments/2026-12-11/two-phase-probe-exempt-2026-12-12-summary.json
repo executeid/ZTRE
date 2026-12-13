@@ -1,0 +1,37 @@
+{
+  "ztre2": {
+    "trials": 3,
+    "attacker_connected_pct": 100.0,
+    "attacker_session_present_pct": 100.0,
+    "pid1_unchanged_pct": 100.0,
+    "zero_restart_pct": 100.0,
+    "service_http_200_pct": 100.0,
+    "residual_egress_pct": 0.0,
+    "residual_ingress_pct": 0.0,
+    "quarantine_label_ms_median": 72,
+    "egress_blocked_ms_median": 183,
+    "egress_blocked_within_cap_pct": 100.0,
+    "egress_blocked_ms_range": [
+      181,
+      197
+    ],
+    "attacker_cut_pct": 100.0,
+    "attacker_interactive_ms_median": 1,
+    "attacker_interactive_ms_range": [
+      1,
+      1
+    ],
+    "attacker_eof_pct": 100.0,
+    "cilium_drop_ms_median": 20036,
+    "cilium_drop_ms_range": [
+      7823,
+      20061
+    ],
+    "egress_outcomes": {
+      "reachable": 0,
+      "dropped": 0,
+      "denied": 3,
+      "killed": 0
+    }
+  }
+}

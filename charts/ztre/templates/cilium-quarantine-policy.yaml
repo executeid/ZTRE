@@ -6,13 +6,24 @@ metadata:
   labels:
     {{- include "ztre.labels" . | nindent 4 }}
 spec:
-  description: "ZTRE Automated Zero-Trust Quarantine: Explicitly denies all ingress and egress traffic for pods labeled with ztre/quarantine=true"
+  description: "ZTRE Automated Zero-Trust Quarantine: Denies all egress, and all ingress except from the local node, for pods labeled with ztre/quarantine=true"
   endpointSelector:
     matchLabels:
       ztre/quarantine: "true"
+  # Everything except the pod's own node ("host") is denied. Denying "host" too would
+  # fail the kubelet's liveness probes, and the restart destroys the forensic state.
   ingressDeny:
   - fromEntities:
-    - all
+    - world
+    - remote-node
+    - ingress
+    - health
+    - init
+    - unmanaged
+  - fromEndpoints:
+    - matchExpressions:
+      - key: io.kubernetes.pod.namespace
+        operator: Exists
   egressDeny:
   - toEntities:
     - all
