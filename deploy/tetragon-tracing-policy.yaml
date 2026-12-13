@@ -1,3 +1,21 @@
+# Reports pods opening a file under /etc/ for writing.
+#
+# The flags selector (Mask 579 = O_WRONLY|O_RDWR|O_CREAT|O_TRUNC) drops
+# read-only opens in the kernel. Without it every container start
+# (/etc/localtime, /etc/ld.so.cache via runc init) and every kubectl exec
+# produced a file_write_etc event and could reach the containment threshold.
+# The agent re-checks the flags (pkg/collector/parser.go), so the old policy
+# version no longer causes false containment either.
+#
+# musl libc (Alpine, busybox) calls open(2) rather than openat(2) on x86_64,
+# so the second policy below hooks sys_open. Without it, writes to /etc from
+# Alpine-based containers were never reported. arm64 has no open(2) syscall:
+# delete the second document there. It is a separate policy so that a load
+# failure does not affect the openat hook.
+#
+# The previous version also hooked sys_close without a selector. That
+# produced one event per close(2) of every pod process (~4k alerts/day for a
+# single idle web pod) and carried no file path, so it was removed.
 apiVersion: cilium.io/v1alpha1
 kind: TracingPolicy
 metadata:
@@ -19,8 +37,31 @@ spec:
               operator: "Prefix"
               values:
                 - "/etc/"
-    - call: "sys_close"
+            - index: 2
+              operator: "Mask"
+              values:
+                - "579"
+---
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "sys-file-open-write-legacy"
+spec:
+  kprobes:
+    - call: "sys_open"
       syscall: true
       args:
         - index: 0
+          type: "string"
+        - index: 1
           type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Prefix"
+              values:
+                - "/etc/"
+            - index: 1
+              operator: "Mask"
+              values:
+                - "579"

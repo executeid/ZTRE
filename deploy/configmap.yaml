@@ -84,11 +84,15 @@ data:
       bash_spawn: 70
       file_write_etc: 60
       nmap_scan: 85
+      network_tool: 85
       default: 20
 
     context_scores:
       NORMAL: 0
-      SUSPICIOUS: 50
+      # Parent with no learned children: any child is unbaselined. Scored as
+      # high as ANOMALOUS so an app that never spawns (e.g. a web server
+      # spawning sh) is not trusted more than a known parent.
+      SUSPICIOUS: 100
       ANOMALOUS: 100
 
     asset_criticality:

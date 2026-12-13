@@ -889,6 +889,8 @@ asset_criticality:
 		ParentBinary: "sh",
 		Binary:       "touch",
 		Arguments:    "/etc/shadow",
+		FilePath:     "/etc/shadow",
+		FileWrite:    true,
 		Namespace:    "database",
 		PodName:      "compromised-pod",
 	}

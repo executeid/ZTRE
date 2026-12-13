@@ -55,6 +55,9 @@ func (p *Parser) Parse(res *tetragon.GetEventsResponse) (*SecurityEvent, error) 
 		if secEv != nil {
 			for _, arg := range ev.ProcessKprobe.GetArgs() {
 				if s := arg.GetStringArg(); s != "" {
+					if secEv.FilePath == "" {
+						secEv.FilePath = s
+					}
 					if secEv.Arguments == "" {
 						secEv.Arguments = s
 					} else if !strings.Contains(secEv.Arguments, s) {
@@ -62,6 +65,7 @@ func (p *Parser) Parse(res *tetragon.GetEventsResponse) (*SecurityEvent, error) 
 					}
 				}
 			}
+			secEv.FileWrite = isOpenForWrite(ev.ProcessKprobe)
 		}
 		return secEv, nil
 
@@ -118,4 +122,33 @@ func (p *Parser) buildSecurityEvent(
 	}
 
 	return secEvent
+}
+
+// Open flags (linux/fcntl.h, identical on x86_64 and arm64).
+const (
+	oAccMode = 0x3   // O_WRONLY | O_RDWR
+	oCreat   = 0x40  // O_CREAT
+	oTrunc   = 0x200 // O_TRUNC
+)
+
+// isOpenForWrite reports whether an open kprobe requested write access.
+// Flag positions follow deploy/tetragon-tracing-policy.yaml:
+// sys_openat(dfd, path, flags) and sys_open(path, flags).
+func isOpenForWrite(kp *tetragon.ProcessKprobe) bool {
+	fn := kp.GetFunctionName()
+	idx := -1
+	switch {
+	case strings.Contains(fn, "openat"):
+		idx = 2
+	case strings.HasSuffix(fn, "sys_open"):
+		idx = 1
+	default:
+		return false
+	}
+	args := kp.GetArgs()
+	if len(args) <= idx {
+		return false
+	}
+	flags := args[idx].GetIntArg()
+	return flags&oAccMode != 0 || flags&(oCreat|oTrunc) != 0
 }

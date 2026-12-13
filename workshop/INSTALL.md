@@ -81,7 +81,7 @@ cd ZTRE
 # Namespaces
 kubectl --context=ztre-workshop apply -f deploy/namespaces.yaml
 
-# Tetragon TracingPolicy (hooks sys_execve + sys_openat)
+# Tetragon TracingPolicies (/etc write hooks on sys_openat and sys_open)
 kubectl --context=ztre-workshop apply -f deploy/tetragon-tracing-policy.yaml
 
 # Cilium quarantine policy (auto-blocks labeled pods)
