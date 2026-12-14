@@ -105,12 +105,12 @@ docker build -t ztre-vulnerable-web:v1 \
     deploy/workloads/vulnerable-web/
 
 # Build ZTRE Agent
-docker build -t ztre-agent:v0.5.0 \
+docker build -t ztre-agent:v0.5.2 \
     -f deploy/Dockerfile .
 
 # Load images into minikube
 docker save ztre-vulnerable-web:v1 | minikube -p ztre-workshop image load --daemon=false -
-docker save ztre-agent:v0.5.0 | minikube -p ztre-workshop image load --daemon=false -
+docker save ztre-agent:v0.5.2 | minikube -p ztre-workshop image load --daemon=false -
 ```
 
 ---

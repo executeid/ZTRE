@@ -1,7 +1,7 @@
 # Build Stage
 FROM golang:1.26-alpine AS builder
 
-ARG VERSION=v0.5.0
+ARG VERSION=v0.5.2
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 

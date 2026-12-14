@@ -5,7 +5,7 @@ import "fmt"
 // Build-time metadata variables, overridden via -ldflags at compile time.
 var (
 	// Version is the semantic version of the ZTRE agent (prefixed with "v").
-	Version = "v0.5.0"
+	Version = "v0.5.2"
 
 	// Commit is the short Git commit SHA baked into the binary.
 	Commit = "unknown"
