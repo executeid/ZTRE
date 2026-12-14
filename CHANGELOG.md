@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-14
+
+v0.5.1 was never released; its changes are included here.
+
 ### Added
 - Two-phase containment (`deploy/tetragon-quarantine-freeze.yaml`, `scripts/install-quarantine-freeze.sh`, Helm `tetragon.quarantineFreeze`, off by default): a Tetragon BPF LSM policy blocks a quarantined Pod's IPv4/IPv6 sockets as soon as the label is applied, without killing processes. Kubelet probe traffic is exempt.
 - `tests/cluster/comparison_experiment.sh`: `ztre2` arm, attacker interactive-time and Cilium convergence measurements; results in `docs/experiments/2026-12-11/`.
@@ -16,9 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reverse-shell detection for interpreter one-liners (`python -c`, `perl -e`, `ruby -e/-rsocket`, `php -r`, `node -e`) using sockets, `fsockopen`, `pty.spawn`, `child_process` or `/dev/tcp`; `socat ... exec:`/`system:`; and `nc --exec/--sh-exec/--lua-exec` and combined short flags such as `-nve`.
 - `ash`, `tcsh`, `mksh` and `busybox sh`/`busybox ash` count as shells for `bash_spawn`.
 - TracingPolicy `sys-file-open-write-legacy` hooks `sys_open`, which musl libc (Alpine, busybox) uses on x86_64. `/etc` writes from Alpine-based containers were not reported before.
-
-### Fixed
-- The quarantine `CiliumClusterwideNetworkPolicy` denied ingress from the local node, so kubelet liveness probes failed and quarantined containers were restarted, losing the forensic state. The local node is now allowed.
+- Online Boutique v0.10.7 testbed in tiered namespaces (`deploy/boutique/`) and `tests/cluster/lateral_movement_matrix.sh` with `scripts/analyze_lateral.py`, measuring which lateral paths stay reachable from a quarantined pod.
 
 ### Changed
 - Context score for `SUSPICIOUS` (parent with no learned children) raised from 50 to 100, equal to `ANOMALOUS`. A web server spawning `sh` was previously trusted more than a known parent spawning an unexpected child.
@@ -26,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/cluster/soak_test.sh` rewritten: scrapes the agent `/metrics` directly (Prometheus no longer required), always attacks a fresh Running non-quarantined Pod, waits up to 30 s for the label instead of a fixed 4 s, and records each attack (`attacks.jsonl`, agent log excerpt) plus a `summary.json` in a timestamped evidence directory.
 
 ### Fixed
+- The quarantine `CiliumClusterwideNetworkPolicy` denied ingress from the local node, so kubelet liveness probes failed and quarantined containers were restarted, losing the forensic state. The local node is now allowed.
 - False containment of healthy Pods: `file_write_etc` fired on any `/etc/` open, including reads, so a container start (`/etc/localtime`, `runc init` reading `/etc/ld.so.cache`) or a `kubectl exec` scored 70 in default-criticality namespaces. The TracingPolicy now filters on write flags in the kernel (`Mask` O_WRONLY|O_RDWR|O_CREAT|O_TRUNC), and the agent re-checks the flags and matches the opened path (`SecurityEvent.FilePath`, `FileWrite`) instead of the process command line.
 - Alert flood: the unfiltered `sys_close` kprobe was removed. It emitted one event per `close(2)` of every Pod process (about 3.9k alerts per day from one idle web Pod).
 - Kprobe events are no longer scored with process rules, so a shell's file activity is not counted as a new shell spawn.
